@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import { eventHeadline } from "@/lib/events";
 import { getEvents } from "@/lib/eventsDb";
-import { createCarouselPost, findChannels, uploadImage } from "@/lib/social/buffer";
+import { createCarouselPost, findChannels, uploadFile, youtubeTitle, type Service } from "@/lib/social/buffer";
 import { caption } from "@/lib/social/caption";
 import { pickSlides, weekRange } from "@/lib/social/pick";
 import { fetchPosters } from "@/lib/social/posters";
 import { renderCarousel } from "@/lib/social/slides";
+import { renderShort } from "@/lib/social/video";
 
 export const dynamic = "force-dynamic";
 // Poster abrufen und zehn PNGs zeichnen dauert laenger als die Vorgabe.
@@ -18,10 +19,13 @@ export const maxDuration = 60;
 //   curl -H "Authorization: Bearer $CRON_SECRET" ".../api/cron/social?dry=1"
 //   curl -H "Authorization: Bearer $CRON_SECRET" ".../api/cron/social?dry=1&slide=0" > title.png
 //
+//   curl -H "Authorization: Bearer $CRON_SECRET" ".../api/cron/social?dry=1&video=1" > short.mp4
+//
 // Echter Lauf (Vercel-Cron, montags 07:00 UTC): Bilder zu Buffer hochladen
-// und je Kanal (Instagram, TikTok) einen Post anlegen. Ohne
-// SOCIAL_AUTOPUBLISH=1 als Entwurf, den Henrik in Buffer freigibt; damit in
-// die Warteschlange. Scheitert ein Kanal, wird der andere trotzdem angelegt.
+// und je Kanal (Instagram, TikTok) einen Post anlegen; fuer YouTube dieselben
+// Slides als Short (lib/social/video.ts). Ohne SOCIAL_AUTOPUBLISH=1 als
+// Entwurf, den Henrik in Buffer freigibt; damit in die Warteschlange.
+// Scheitert ein Kanal — auch das Video —, werden die anderen trotzdem angelegt.
 //
 // Die Poster der Veranstalter stehen nur in dieser Vorschau hinter dem
 // Secret und in Buffer — nie oeffentlich auf fightbase.io.
@@ -56,31 +60,77 @@ export async function GET(req: Request) {
     try {
       const images = await renderCarousel(slides, posters, range);
       const { organizationId, channels } = await findChannels();
-      // Parallel: zehn Uploads nacheinander kosten sonst einen guten Teil der
-      // 60 Sekunden. Buffer erlaubt 30 je Minute.
-      const assetIds = await Promise.all(
-        images.map((png, i) => uploadImage(organizationId, png, `fightbase-${range.from}-${i}.png`))
-      );
       const text = caption(slides, range.from, range.to);
-      const results = await Promise.all(
-        channels.map(async (c) => ({
-          service: c.service,
-          ...(await createCarouselPost({
-            channelId: c.id,
+      const imageChannels = channels.filter((c) => c.service !== "youtube");
+      const youtube = channels.filter((c) => c.service === "youtube");
+
+      const carousel = async () => {
+        if (!imageChannels.length) return [];
+        // Parallel: zehn Uploads nacheinander kosten sonst einen guten Teil der
+        // 60 Sekunden. Buffer erlaubt 30 je Minute.
+        const assetIds = await Promise.all(
+          images.map((png, i) => uploadFile(organizationId, png, `fightbase-${range.from}-${i}.png`))
+        );
+        return Promise.all(
+          imageChannels.map(async (c) => ({
             service: c.service,
-            text,
-            assetIds,
-            title: "This week in combat sports",
-            publish,
-          })),
-        }))
-      );
+            ...(await createCarouselPost({
+              channelId: c.id,
+              service: c.service,
+              kind: "image",
+              text,
+              assetIds,
+              title: "This week in combat sports",
+              publish,
+            })),
+          }))
+        );
+      };
+
+      // Das Video hat seinen eigenen Fehlerpfad: ffmpeg fehlt im Deployment,
+      // Zeitueberschreitung, Upload abgelehnt — dann bleibt es ein
+      // Kanalfehler, das Karussell geht trotzdem raus.
+      const short = async (): Promise<{ service: Service; ok: boolean; postId?: string; message?: string }[]> => {
+        if (!youtube.length) return [];
+        try {
+          const mp4 = await renderShort(images);
+          const videoId = await uploadFile(organizationId, mp4, `fightbase-${range.from}.mp4`);
+          return Promise.all(
+            youtube.map(async (c) => ({
+              service: c.service,
+              ...(await createCarouselPost({
+                channelId: c.id,
+                service: c.service,
+                kind: "video",
+                text,
+                assetIds: [videoId],
+                title: youtubeTitle(range.from, range.to),
+                publish,
+              })),
+            }))
+          );
+        } catch (e) {
+          const message = e instanceof Error ? e.message : String(e);
+          console.error("[cron/social] youtube", message);
+          return youtube.map((c) => ({ service: c.service, ok: false, message }));
+        }
+      };
+
+      const [a, b] = await Promise.all([carousel(), short()]);
+      const results = [...a, ...b];
       return NextResponse.json({ range, slides: slides.length, publish, channels: results });
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       console.error("[cron/social]", message);
       return NextResponse.json({ range, error: message }, { status: 502 });
     }
+  }
+
+  if (url.searchParams.get("video") === "1") {
+    const mp4 = await renderShort(await renderCarousel(slides, posters, range));
+    return new Response(Buffer.from(mp4), {
+      headers: { "Content-Type": "video/mp4", "Cache-Control": "no-store" },
+    });
   }
 
   const slideParam = url.searchParams.get("slide");

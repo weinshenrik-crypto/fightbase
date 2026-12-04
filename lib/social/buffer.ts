@@ -7,11 +7,13 @@
 // Der Schluessel kommt nur aus BUFFER_API_KEY und landet weder in Logs noch
 // in Fehlermeldungen.
 
+import { rangeLine } from "./caption";
+
 const API = "https://api.buffer.com";
 const UPLOADS = "https://uploads.buffer.com/uploads";
 
-export type Service = "instagram" | "tiktok";
-const SERVICES: Service[] = ["instagram", "tiktok"];
+export type Service = "instagram" | "tiktok" | "youtube";
+const SERVICES: Service[] = ["instagram", "tiktok", "youtube"];
 
 function key(): string {
   const k = process.env.BUFFER_API_KEY;
@@ -60,8 +62,11 @@ export function tusMetadata(filename: string, organizationId: string): string {
   return `filename ${b64(filename)},organizationId ${b64(organizationId)}`;
 }
 
-/** Laedt ein PNG hoch und gibt die Asset-ID zurueck. */
-export async function uploadImage(organizationId: string, png: Uint8Array, filename: string): Promise<string> {
+/**
+ * Laedt eine Datei (PNG oder MP4) hoch und gibt die Asset-ID zurueck. Bei
+ * Datei-Uploads meldet Buffer sofort "ready"; alles andere ist ein Fehler.
+ */
+export async function uploadFile(organizationId: string, bytes: Uint8Array, filename: string): Promise<string> {
   for (let attempt = 0; attempt < 2; attempt++) {
     const res = await fetch(UPLOADS, {
       method: "POST",
@@ -69,10 +74,10 @@ export async function uploadImage(organizationId: string, png: Uint8Array, filen
         Authorization: `Bearer ${key()}`,
         "Tus-Resumable": "1.0.0",
         "Content-Type": "application/offset+octet-stream",
-        "Upload-Length": String(png.byteLength),
+        "Upload-Length": String(bytes.byteLength),
         "Upload-Metadata": tusMetadata(filename, organizationId),
       },
-      body: Buffer.from(png),
+      body: Buffer.from(bytes),
       signal: AbortSignal.timeout(30000),
     });
     if (res.status === 429 && attempt === 0) {
@@ -91,8 +96,10 @@ export type CarouselPost = {
   channelId: string;
   service: Service;
   text: string;
+  /** image: Karussell aus Bildern. video: genau eine ID, ein Video (YouTube). */
+  kind: "image" | "video";
   assetIds: string[];
-  /** Titel des TikTok-Fotoposts. */
+  /** Titel des TikTok-Fotoposts bzw. des YouTube-Videos. */
   title: string;
   /** false: Entwurf in Buffer, den Henrik freigibt. true: in die Warteschlange. */
   publish: boolean;
@@ -106,12 +113,29 @@ export function postInput(p: CarouselPost) {
     schedulingType: "automatic",
     mode: "addToQueue",
     saveToDraft: !p.publish,
-    assets: p.assetIds.map((id) => ({ image: { id } })),
-    metadata:
-      p.service === "instagram"
-        ? { instagram: { type: "post", shouldShareToFeed: true } }
-        : { tiktok: { title: p.title } },
+    assets: p.assetIds.map((id) => (p.kind === "video" ? { video: { id } } : { image: { id } })),
+    metadata: metadata(p),
   };
+}
+
+function metadata(p: CarouselPost) {
+  switch (p.service) {
+    case "instagram":
+      return { instagram: { type: "post", shouldShareToFeed: true } };
+    case "tiktok":
+      return { tiktok: { title: p.title } };
+    case "youtube":
+      // categoryId 17 = Sports. type "short" ist Buffers Vorgabe, wird aber
+      // laut Doku Pflicht — deshalb ausdruecklich.
+      return {
+        youtube: { title: p.title, categoryId: "17", privacy: "public", type: "short", madeForKids: false },
+      };
+  }
+}
+
+/** Titel des Shorts: hoechstens 100 Zeichen, ohne < und > (YouTube). */
+export function youtubeTitle(from: string, to: string): string {
+  return `This week in combat sports (${rangeLine(from, to)})`.replace(/[<>]/g, "").slice(0, 100);
 }
 
 export async function createCarouselPost(

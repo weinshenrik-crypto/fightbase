@@ -14,7 +14,7 @@ import { isTba, pickSlides, weekRange } from "../lib/social/pick";
 import { caption, dateLine, rangeLine, timeLine } from "../lib/social/caption";
 import { isDecodableImage, ogImageUrl, posterAllowed } from "../lib/social/posters";
 import { renderCarousel } from "../lib/social/slides";
-import { postInput, tusMetadata } from "../lib/social/buffer";
+import { postInput, tusMetadata, youtubeTitle } from "../lib/social/buffer";
 import { ffmpegArgs, renderShort, SECONDS_PER_SLIDE, VIDEO_SIZE } from "../lib/social/video";
 import type { FightEvent } from "../lib/events";
 import { execFile } from "node:child_process";
@@ -189,7 +189,7 @@ check("Muell abgelehnt", !isDecodableImage(new Uint8Array([1, 2, 3])));
 // --- Buffer ---------------------------------------------------------------
 check("tus-Metadaten", tusMetadata("a.png", "org1") === "filename YS5wbmc=,organizationId b3JnMQ==");
 {
-  const base = { channelId: "c", text: "t", assetIds: ["a1", "a2"], title: "T" };
+  const base = { channelId: "c", text: "t", assetIds: ["a1", "a2"], title: "T", kind: "image" as const };
   const draft = postInput({ ...base, service: "instagram", publish: false });
   check("Entwurf", draft.saveToDraft === true && draft.mode === "addToQueue");
   check("Bilder in Reihenfolge", JSON.stringify(draft.assets) === '[{"image":{"id":"a1"}},{"image":{"id":"a2"}}]');
@@ -197,6 +197,31 @@ check("tus-Metadaten", tusMetadata("a.png", "org1") === "filename YS5wbmc=,organ
   const live = postInput({ ...base, service: "tiktok", publish: true });
   check("Autopublish ohne Entwurf", live.saveToDraft === false && live.mode === "addToQueue");
   check("TikTok-Titel", JSON.stringify(live.metadata) === '{"tiktok":{"title":"T"}}');
+
+  const yt = postInput({
+    ...base,
+    service: "youtube",
+    kind: "video",
+    assetIds: ["v1"],
+    publish: true,
+    title: youtubeTitle("2026-12-07", "2026-12-13"),
+  });
+  check("YouTube: Video-Asset", JSON.stringify(yt.assets) === JSON.stringify([{ video: { id: "v1" } }]));
+  check(
+    "YouTube: Metadaten",
+    JSON.stringify(yt.metadata) ===
+      JSON.stringify({
+        youtube: {
+          title: "This week in combat sports (Dec 7–13)",
+          categoryId: "17",
+          privacy: "public",
+          type: "short",
+          madeForKids: false,
+        },
+      })
+  );
+  const longTitle = youtubeTitle("2026-12-29", "2027-01-04");
+  check("YouTube: Titel <= 100, ohne <>", longTitle.length <= 100 && !/[<>]/.test(longTitle));
 }
 
 // --- Video fuer YouTube Shorts -------------------------------------------

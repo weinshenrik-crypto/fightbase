@@ -61,8 +61,9 @@ app/
   api/cron/import/      Vercel-Cron: Termine aus den Verbandskalendern
   api/cron/results/     Vercel-Cron: Ergebnisse aus Wikipedia
   api/social/           Social-Bilder: event/<slug> (1080×1920), weekend (1080×1350)
-  api/cron/social/      Vercel-Cron: Wochen-Karussell für Instagram/TikTok
-                        über Buffer (siehe "Social-Karussell")
+  api/cron/social/      Vercel-Cron: Wochen-Karussell für Instagram/TikTok,
+                        als Short für YouTube, über Buffer (siehe
+                        "Social-Karussell")
   api/revalidate/       Wirft den Event-Cache weg (Bearer CRON_SECRET)
   api/calendar/         Kalenderdateien und Abos (siehe "Kalender")
   api/account/delete/   Kontolöschung
@@ -71,8 +72,8 @@ lib/
   eventsDb.ts           Die einzige Stelle, die Events liest
   ics.ts                Kalenderdateien (RFC 5545) aus Events
   favorites.ts          Welche Events zu einem Favoriten passen
-  social/               Auswahl, Texte, Poster, Slides und Buffer-Zugriff
-                        des Social-Karussells
+  social/               Auswahl, Texte, Poster, Slides, Video und
+                        Buffer-Zugriff des Social-Karussells
   eventSources/         Quellen des automatischen Imports, eine Datei je Quelle
   resultsSource.ts      Ergebnisse aus Wikipedia-Wikitext
   sportGuides.ts        Redaktionstexte der Sport-Landingpages
@@ -376,13 +377,16 @@ Deutsch. Gezeichnet wird mit denselben Schriften wie die Linkvorschau
 
 Jeden Montag 07:00 UTC (`vercel.json`) baut `/api/cron/social` ein
 englisches Bilder-Karussell (1080×1350) mit den Kämpfen der kommenden sieben
-Tage und legt es über die **Buffer-API** für Instagram und TikTok an.
-Spec: `docs/superpowers/specs/2026-12-04-social-karussell-design.md`.
+Tage und legt es über die **Buffer-API** für Instagram und TikTok an. Für
+YouTube werden dieselben Slides zu einem Short (siehe unten).
+Specs: `docs/superpowers/specs/2026-12-04-social-karussell-design.md`,
+`docs/superpowers/specs/2026-12-04-youtube-shorts-design.md`.
 
 ```bash
 # Vorschau, schreibt nichts nach Buffer:
 curl -H "Authorization: Bearer $CRON_SECRET" "http://localhost:3000/api/cron/social?dry=1"
 curl -H "Authorization: Bearer $CRON_SECRET" "http://localhost:3000/api/cron/social?dry=1&slide=0" > title.png
+curl -H "Authorization: Bearer $CRON_SECRET" "http://localhost:3000/api/cron/social?dry=1&video=1" > short.mp4
 ```
 
 - **Ohne `SOCIAL_AUTOPUBLISH=1` landet der Post als Entwurf in Buffer**
@@ -415,6 +419,19 @@ bekommt nur dieses Event die eigene Karte.
 Buffer hält die Bilder selbst (Upload per tus an `uploads.buffer.com`),
 Kanäle werden über `service` gefunden, nicht über hart codierte IDs.
 `scripts/check-social.ts` prüft die reine Logik ohne Netz, in der CI.
+
+**YouTube Short** (`lib/social/video.ts`): Buffer postet auf YouTube nur
+Videos. Dieselben Slides, 2 s je Slide, 1080×1920 mit Rand in `base`,
+**ohne Ton** (Charts-Musik heißt Content-ID). Titel „This week in combat
+sports (Dec 7–13)“, Kategorie Sports. Gebaut wird nur, wenn in Buffer ein
+YouTube-Kanal verbunden ist; scheitert das Video, gehen Instagram und
+TikTok trotzdem raus und YouTube steht als Fehler in der Antwort.
+
+**Falle:** ffmpeg kommt aus `ffmpeg-static`, und das findet seine
+Binärdatei über `__dirname`. Deshalb steht es in `serverExternalPackages`,
+und die Datei steht für `/api/cron/social` in
+`outputFileTracingIncludes` (`next.config.js`). Fehlt eins davon, läuft es
+lokal und bricht auf Vercel mit ENOENT ab.
 
 ## Linkvorschau (Open Graph)
 

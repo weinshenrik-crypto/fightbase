@@ -4,6 +4,11 @@ const nextConfig = {
   // für jeden, der nach Framework-spezifischen Lücken scannt.
   poweredByHeader: false,
 
+  // ffmpeg-static liefert den Pfad seiner Binaerdatei per __dirname. Gebuendelt
+  // zeigte der ins .next-Verzeichnis, wo keine Datei liegt — also nicht
+  // buendeln, und die Datei unten ausdruecklich ins Deployment nehmen.
+  serverExternalPackages: ["ffmpeg-static"],
+
   // Die Schriftdateien fuer die Event-Vorschaubilder.
   //
   // app/events/[id]/opengraph-image.tsx liest Oswald mit readFile() zur
@@ -34,6 +39,10 @@ const nextConfig = {
         // Die Social-Karte eines Events liest zusaetzlich die Fighter-Fotos
         // von der Platte (lib/socialCard.tsx).
         .concat([["/api/social/event/[slug]", [...files, "./public/fighters/**"]]])
+        // Das Karussell baut zusaetzlich den YouTube-Short (lib/social/video.ts).
+        .map(([route, list]) =>
+          route === "/api/cron/social" ? [route, [...list, "./node_modules/ffmpeg-static/ffmpeg"]] : [route, list]
+        )
     );
   })(),
 
