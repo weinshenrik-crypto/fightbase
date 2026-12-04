@@ -12,6 +12,7 @@ process.env.TZ = "Pacific/Auckland";
 
 import { isTba, pickSlides, standardImages, weekRange } from "../lib/social/pick";
 import { caption, dateLine, rangeLine, timeLine } from "../lib/social/caption";
+import { ogImageUrl } from "../lib/social/posters";
 import type { FightEvent } from "../lib/events";
 
 let failures = 0;
@@ -72,6 +73,14 @@ const ev = (over: Partial<FightEvent>): FightEvent => ({
   const top = pickSlides(many, NOW);
   check(`zwoelf Events -> 8 Slides (war ${top.length})`, top.length === 8);
   check("Paarung verdraengt TBA", top.some((s) => s.event.id === fight.id));
+
+  const opens = ["2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11"].map((date) =>
+    ev({ date, sport: "Jiu-Jitsu", promotion: "IBJJF", main: "Gi divisions" })
+  );
+  const oktagon = ev({ date: "2026-12-12", promotion: "OKTAGON", main: "Card TBA" });
+  const mixed = pickSlides([...opens, oktagon], NOW);
+  check("hoechstens zwei Slides je Promotion", mixed.filter((s) => s.event.promotion === "IBJJF").length === 2);
+  check("TBA-Karte rueckt nach statt drittem Turnier", mixed.some((s) => s.event.id === oktagon.id));
 
   check("ein Event -> kein Post", pickSlides([inside], NOW).length === 0);
 
@@ -136,6 +145,12 @@ check(
   }));
   check("Caption <= 2200 Zeichen", caption(eight, "2026-12-07", "2026-12-13").length <= 2200);
 }
+
+// --- og:image -------------------------------------------------------------
+check("og:image property zuerst", ogImageUrl('<meta property="og:image" content="https://a/x.jpg">') === "https://a/x.jpg");
+check("og:image content zuerst", ogImageUrl('<meta content="https://a/y.png" property="og:image" />') === "https://a/y.png");
+check("og:image fehlt", ogImageUrl("<html></html>") === null);
+check("og:image:width zaehlt nicht", ogImageUrl('<meta property="og:image:width" content="1200">') === null);
 
 if (failures > 0) {
   console.error(`\n${failures} Pruefung(en) fehlgeschlagen.`);

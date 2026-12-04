@@ -7,6 +7,8 @@ export type Slide = { event: FightEvent; count: number };
 
 const MAX_SLIDES = 8;
 const MIN_SLIDES = 2;
+/** Sonst besteht eine IBJJF-Woche zur Haelfte aus Opens, und die MMA-Karte fliegt raus. */
+const MAX_PER_PROMOTION = 2;
 
 function addDays(iso: string, days: number): string {
   const d = new Date(iso + "T00:00:00Z");
@@ -35,7 +37,7 @@ function rank(e: FightEvent): number {
  *
  * Events ohne Paarung mit gleichem Tag und gleicher Promotion werden eine
  * Slide — sonst fuellen drei IBJJF-Turniere am selben Samstag das halbe
- * Karussell.
+ * Karussell. Aus demselben Grund hoechstens zwei Slides je Promotion.
  */
 export function pickSlides(events: FightEvent[], now: Date): Slide[] {
   const { from, to } = weekRange(now);
@@ -47,8 +49,14 @@ export function pickSlides(events: FightEvent[], now: Date): Slide[] {
     if (g) g.count++;
     else groups.set(key, { event: e, count: 1 });
   }
+  const perPromotion = new Map<string, number>();
   const slides = [...groups.values()]
     .sort((a, b) => rank(b.event) - rank(a.event) || a.event.date.localeCompare(b.event.date))
+    .filter(({ event }) => {
+      const n = (perPromotion.get(event.promotion) ?? 0) + 1;
+      perPromotion.set(event.promotion, n);
+      return n <= MAX_PER_PROMOTION;
+    })
     .slice(0, MAX_SLIDES)
     .sort((a, b) => a.event.date.localeCompare(b.event.date));
   return slides.length < MIN_SLIDES ? [] : slides;

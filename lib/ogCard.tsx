@@ -94,12 +94,12 @@ function headlineSize(text: string, narrow: boolean): number {
  * dieselbe Groesse bekommen wie "Kickboxing". 0.55em pro Grossbuchstabe ist
  * fuer Oswald gemessen und liegt bewusst etwas zu hoch, damit nichts anstoesst.
  */
-function watermarkSize(word: string): number {
+export function watermarkSize(word: string): number {
   return Math.min(300, Math.round(1060 / Math.max(1, word.length * 0.55)));
 }
 
 /** Ein Mensch als Kreis in seiner Namensfarbe, mit der Silhouette darin. */
-function Figure({
+export function Figure({
   name,
   src,
   box,

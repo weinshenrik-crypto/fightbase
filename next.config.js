@@ -26,6 +26,8 @@ const nextConfig = {
         "/sport/[sport]/opengraph-image",
         "/promotion/[promotion]/opengraph-image",
         "/fighters/[slug]/opengraph-image",
+        // Das woechentliche Social-Karussell zeichnet mit denselben Dateien.
+        "/api/cron/social",
       ].map((route) => [route, files])
     );
   })(),
