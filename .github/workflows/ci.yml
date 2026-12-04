@@ -44,6 +44,11 @@ jobs:
       - name: Kalenderdateien pruefen
         run: npx tsx scripts/check-ics.ts
 
+      # Social-Karussell (lib/social): Wochenauswahl, Datum/Uhrzeit ohne
+      # Rechnerzone, Caption mit Link, Standardbild statt Poster erkennen.
+      - name: Social-Karussell pruefen
+        run: npx tsx scripts/check-social.ts
+
       - name: Event-Lookup pruefen
         run: npx tsx scripts/check-event-lookup.ts
 

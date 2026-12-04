@@ -1,0 +1,144 @@
+// Prueft die reine Logik des woechentlichen Social-Karussells. Ohne Netz.
+//
+//   npx tsx scripts/check-social.ts
+//
+// Anlass: Das Karussell geht ohne Zwischenschritt an Instagram und TikTok.
+// Ein falsches Datum, eine ausgedachte Uhrzeit oder das Standardbild eines
+// Veranstalters statt eines Posters faellt dort erst auf, wenn es online ist.
+//
+// Laeuft absichtlich in einer fremden Zeitzone: Alle Datumsrechnungen muessen
+// in UTC bzw. ueber Intl laufen, nicht ueber die Zone des Rechners.
+process.env.TZ = "Pacific/Auckland";
+
+import { isTba, pickSlides, standardImages, weekRange } from "../lib/social/pick";
+import { caption, dateLine, rangeLine, timeLine } from "../lib/social/caption";
+import type { FightEvent } from "../lib/events";
+
+let failures = 0;
+const check = (label: string, ok: boolean) => {
+  if (!ok) {
+    failures++;
+    console.error(`FEHLGESCHLAGEN: ${label}`);
+  }
+};
+
+const NOW = new Date("2026-12-07T07:00:00Z"); // Montag
+
+let n = 0;
+const ev = (over: Partial<FightEvent>): FightEvent => ({
+  id: `e${n++}`,
+  date: "2026-12-10",
+  sport: "MMA",
+  promotion: "UFC",
+  title: "UFC Event",
+  main: "Main event TBD",
+  venue: "",
+  broadcaster: "",
+  note: "",
+  ...over,
+});
+
+// --- weekRange ------------------------------------------------------------
+{
+  const r = weekRange(NOW);
+  check(`weekRange (war ${JSON.stringify(r)})`, r.from === "2026-12-07" && r.to === "2026-12-13");
+}
+
+// --- pickSlides -----------------------------------------------------------
+{
+  const inside = ev({ date: "2026-12-13", main: "Gi divisions", promotion: "A" });
+  const outside = ev({ date: "2026-12-14", main: "Gi divisions", promotion: "B" });
+  const before = ev({ date: "2026-12-06", main: "Gi divisions", promotion: "C" });
+  const other = ev({ date: "2026-12-08", main: "Gi divisions", promotion: "D" });
+  const ids = pickSlides([inside, outside, before, other], NOW).map((s) => s.event.id);
+  check("Sonntag enthalten", ids.includes(inside.id));
+  check("Montag danach fehlt", !ids.includes(outside.id));
+  check("Vortag fehlt", !ids.includes(before.id));
+
+  const ibjjf = [1, 2, 3].map(() =>
+    ev({ date: "2026-12-12", sport: "Jiu-Jitsu", promotion: "IBJJF", main: "Gi divisions" })
+  );
+  const slides = pickSlides([...ibjjf, other], NOW);
+  const merged = slides.find((s) => s.event.promotion === "IBJJF");
+  check("IBJJF gleicher Tag -> eine Slide", slides.length === 2 && merged?.count === 3);
+
+  const fight = ev({ date: "2026-12-12", main: "A vs. B", fighters: ["A", "B"], promotion: "P" });
+  const many = [
+    ...Array.from({ length: 11 }, (_, i) =>
+      ev({ date: "2026-12-08", promotion: `TBA${i}`, main: "Card TBA" })
+    ),
+    fight,
+  ];
+  const top = pickSlides(many, NOW);
+  check(`zwoelf Events -> 8 Slides (war ${top.length})`, top.length === 8);
+  check("Paarung verdraengt TBA", top.some((s) => s.event.id === fight.id));
+
+  check("ein Event -> kein Post", pickSlides([inside], NOW).length === 0);
+
+  const sorted = pickSlides(
+    [ev({ date: "2026-12-12", promotion: "X", main: "Gi" }), ev({ date: "2026-12-08", promotion: "Y", main: "Gi" })],
+    NOW
+  );
+  check("nach Datum sortiert", sorted[0].event.date === "2026-12-08");
+}
+
+// --- isTba ----------------------------------------------------------------
+check("isTba TBD", isTba(ev({ main: "Main event TBD" })));
+check("isTba not yet announced", isTba(ev({ main: "Main event not yet announced" })));
+check("isTba Card TBA", isTba(ev({ main: "Card TBA" })));
+check("isTba Turnier nein", !isTba(ev({ main: "Gi divisions" })));
+
+// --- standardImages -------------------------------------------------------
+{
+  const s = standardImages([
+    { source: "matchroom", image: "X" },
+    { source: "matchroom", image: "X" },
+    { source: "one", image: "A" },
+    { source: "one", image: "B" },
+    { source: "x", image: null },
+  ]);
+  check("Standardbild erkannt", s.size === 1 && s.has("X"));
+  const cross = standardImages([
+    { source: "a", image: "Y" },
+    { source: "b", image: "Y" },
+  ]);
+  check("gleiche URL, verschiedene Quellen zaehlt nicht", cross.size === 0);
+}
+
+// --- Datum und Uhrzeit ----------------------------------------------------
+check(`dateLine (war ${dateLine("2026-12-12")})`, dateLine("2026-12-12") === "SAT DEC 12");
+check(
+  `timeLine Winter (war ${timeLine("2026-12-12T01:30:00Z")})`,
+  timeLine("2026-12-12T01:30:00Z") === "8:30 PM ET · 1:30 AM GMT"
+);
+check(
+  `timeLine Sommer (war ${timeLine("2026-07-12T00:30:00Z")})`,
+  timeLine("2026-07-12T00:30:00Z") === "8:30 PM ET · 12:30 AM GMT"
+);
+check("timeLine ohne Zeit", timeLine(undefined) === null);
+check(`rangeLine (war ${rangeLine("2026-12-07", "2026-12-13")})`, rangeLine("2026-12-07", "2026-12-13") === "Dec 7–13");
+check(
+  `rangeLine Jahreswechsel (war ${rangeLine("2026-12-29", "2027-01-04")})`,
+  rangeLine("2026-12-29", "2027-01-04") === "Dec 29 – Jan 4"
+);
+
+// --- caption --------------------------------------------------------------
+{
+  const ufc = ev({ date: "2026-12-12", promotion: "UFC", title: "UFC 323", main: "Main event TBD" });
+  const c = caption([{ event: ufc, count: 1 }], "2026-12-07", "2026-12-13");
+  check("Caption Link", c.includes("fightbase.io"));
+  check("Caption offen", c.includes("I built Fightbase"));
+  check(`Caption Zeile (war ${JSON.stringify(c)})`, c.includes("Sat Dec 12 · UFC · UFC 323"));
+  check("Caption Zeitraum", c.startsWith("This week in combat sports (Dec 7–13)"));
+  const eight = Array.from({ length: 8 }, () => ({
+    event: ev({ main: "X".repeat(120), promotion: "Y".repeat(40) }),
+    count: 1,
+  }));
+  check("Caption <= 2200 Zeichen", caption(eight, "2026-12-07", "2026-12-13").length <= 2200);
+}
+
+if (failures > 0) {
+  console.error(`\n${failures} Pruefung(en) fehlgeschlagen.`);
+  process.exit(1);
+}
+console.log("Social: alle Pruefungen bestanden.");
