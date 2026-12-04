@@ -58,6 +58,8 @@ app/
   api/cron/notify/      Vercel-Cron: Event-Erinnerungen via Resend
   api/cron/import/      Vercel-Cron: Termine aus den Verbandskalendern
   api/cron/results/     Vercel-Cron: Ergebnisse aus Wikipedia
+  api/cron/social/      Vercel-Cron: Wochen-Karussell für Instagram/TikTok
+                        über Buffer (siehe "Social-Karussell")
   api/revalidate/       Wirft den Event-Cache weg (Bearer CRON_SECRET)
   api/calendar/         Kalenderdateien und Abos (siehe "Kalender")
   api/account/delete/   Kontolöschung
@@ -66,6 +68,8 @@ lib/
   eventsDb.ts           Die einzige Stelle, die Events liest
   ics.ts                Kalenderdateien (RFC 5545) aus Events
   favorites.ts          Welche Events zu einem Favoriten passen
+  social/               Auswahl, Texte, Poster, Slides und Buffer-Zugriff
+                        des Social-Karussells
   eventSources/         Quellen des automatischen Imports, eine Datei je Quelle
   resultsSource.ts      Ergebnisse aus Wikipedia-Wikitext
   sportGuides.ts        Redaktionstexte der Sport-Landingpages
@@ -343,6 +347,45 @@ Dazu der Google-Link (`googleEventUrl`), den die Knöpfe in
 `scripts/check-ics.ts` prüft Escaping, Faltung nach Bytes (nicht Zeichen —
 Umlaute und Emoji), CRLF, `UID`-Stabilität und die Regeln oben, ohne Netz.
 
+## Social-Karussell
+
+Jeden Montag 07:00 UTC (`vercel.json`) baut `/api/cron/social` ein
+englisches Bilder-Karussell (1080×1350) mit den Kämpfen der kommenden sieben
+Tage und legt es über die **Buffer-API** für Instagram und TikTok an.
+Spec: `docs/superpowers/specs/2026-12-04-social-karussell-design.md`.
+
+```bash
+# Vorschau, schreibt nichts nach Buffer:
+curl -H "Authorization: Bearer $CRON_SECRET" "http://localhost:3000/api/cron/social?dry=1"
+curl -H "Authorization: Bearer $CRON_SECRET" "http://localhost:3000/api/cron/social?dry=1&slide=0" > title.png
+```
+
+- **Ohne `SOCIAL_AUTOPUBLISH=1` landet der Post als Entwurf in Buffer**
+  und muss dort freigegeben werden. Erst umschalten, wenn ein paar
+  Entwürfe sauber waren.
+- **Auswahl** (`lib/social/pick.ts`): höchstens acht Slides, höchstens zwei
+  je Promotion, Paarung vor Turnier vor „TBA“, Turniere derselben Promotion
+  am selben Tag als eine Slide. Unter zwei Events kein Post.
+- **fightbase.io steht auf jeder Slide** und in der Caption — der Zweck ist,
+  Leute auf die Seite zu bringen.
+- **Uhrzeit nur mit `starts_at`**, dann in ET und GMT. Keine Paarung erfinden.
+
+**Fremde Bilder — bewusste Ausnahme.** Für dieses Karussell hat Henrik die
+Regel „keine Fotos echter Kämpfer“ (siehe „Nicht tun“) aufgehoben und trägt
+das Risiko (Sperre, Abmahnung). Eingegrenzt bleibt es so: nur das
+`og:image`, das der Veranstalter auf seiner Eventseite selbst zum Teilen
+anbietet; die Bilder gehen nur an Buffer und werden von fightbase.io nicht
+ausgeliefert. Für die Website gilt die Regel unverändert.
+
+Praktisch liefert derzeit nur **ONE** echte Poster. Matchroom setzt auf
+jeder Eventseite dasselbe Standardbild — `lib/social/posters.ts` liest je
+Quelle bis zu drei Seiten und verwirft ein Bild, das mehrfach vorkommt. Alle
+anderen Events bekommen eine eigene Karte.
+
+Buffer hält die Bilder selbst (Upload per tus an `uploads.buffer.com`),
+Kanäle werden über `service` gefunden, nicht über hart codierte IDs.
+`scripts/check-social.ts` prüft die reine Logik ohne Netz, in der CI.
+
 ## Linkvorschau (Open Graph)
 
 Jede Seite erzeugt ihre Vorschaukarte selbst — `lib/ogCard.tsx` zeichnet sie,
@@ -583,7 +626,11 @@ NEXT_PUBLIC_SUPABASE_URL         Supabase-Projekt-URL
 NEXT_PUBLIC_SUPABASE_ANON_KEY    Public anon key
 SUPABASE_SERVICE_ROLE_KEY        Nur serverseitig — niemals an den Client
 RESEND_API_KEY                   E-Mail-Versand für Event-Erinnerungen
-CRON_SECRET                      Schützt /api/cron/notify
+CRON_SECRET                      Schützt die /api/cron/*-Routen und /api/revalidate
+BUFFER_API_KEY                   Persönlicher Buffer-API-Schlüssel (Social-Karussell).
+                                 Fehlt er, antwortet /api/cron/social mit 503.
+SOCIAL_AUTOPUBLISH               "1": Karussell direkt in die Buffer-Warteschlange
+                                 statt als Entwurf.
 ANDROID_CERT_SHA256              SHA-256 des App-Signaturschlüssels, für die
                                  Deep Links der Android-App. Optional; fehlt
                                  sie, liefert /.well-known/assetlinks.json 404.
@@ -632,6 +679,7 @@ Strich sie nur verstärkt.
 - **Keine Fotos von echten Kämpfern kopieren oder hotlinken.** UFC/Zuffa setzen ihr
   Urheberrecht aggressiv durch (dokumentierte DMCA-Takedowns auch gegen kleine Kanäle).
   Fighter werden mit der generierten `FighterIllustration` dargestellt.
+  Einzige, bewusste Ausnahme: das Social-Karussell (siehe dort) — nicht auf der Website.
 - **Kein Astroturfing beim Marketing.** Posts sagen offen, dass Fightbase vom Poster
   gebaut wurde. Mehrere Subreddits haben eigene Selbstwerbungs-Regeln — vor dem Posten
   die Regeln des jeweiligen Subs lesen.

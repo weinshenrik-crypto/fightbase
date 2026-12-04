@@ -13,6 +13,7 @@ process.env.TZ = "Pacific/Auckland";
 import { isTba, pickSlides, standardImages, weekRange } from "../lib/social/pick";
 import { caption, dateLine, rangeLine, timeLine } from "../lib/social/caption";
 import { ogImageUrl } from "../lib/social/posters";
+import { postInput, tusMetadata } from "../lib/social/buffer";
 import type { FightEvent } from "../lib/events";
 
 let failures = 0;
@@ -151,6 +152,19 @@ check("og:image property zuerst", ogImageUrl('<meta property="og:image" content=
 check("og:image content zuerst", ogImageUrl('<meta content="https://a/y.png" property="og:image" />') === "https://a/y.png");
 check("og:image fehlt", ogImageUrl("<html></html>") === null);
 check("og:image:width zaehlt nicht", ogImageUrl('<meta property="og:image:width" content="1200">') === null);
+
+// --- Buffer ---------------------------------------------------------------
+check("tus-Metadaten", tusMetadata("a.png", "org1") === "filename YS5wbmc=,organizationId b3JnMQ==");
+{
+  const base = { channelId: "c", text: "t", assetIds: ["a1", "a2"], title: "T" };
+  const draft = postInput({ ...base, service: "instagram", publish: false });
+  check("Entwurf", draft.saveToDraft === true && draft.mode === "addToQueue");
+  check("Bilder in Reihenfolge", JSON.stringify(draft.assets) === '[{"image":{"id":"a1"}},{"image":{"id":"a2"}}]');
+  check("Instagram als Feed-Post", JSON.stringify(draft.metadata) === '{"instagram":{"type":"post","shouldShareToFeed":true}}');
+  const live = postInput({ ...base, service: "tiktok", publish: true });
+  check("Autopublish ohne Entwurf", live.saveToDraft === false && live.mode === "addToQueue");
+  check("TikTok-Titel", JSON.stringify(live.metadata) === '{"tiktok":{"title":"T"}}');
+}
 
 if (failures > 0) {
   console.error(`\n${failures} Pruefung(en) fehlgeschlagen.`);

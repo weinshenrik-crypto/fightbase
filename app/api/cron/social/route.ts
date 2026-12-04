@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { eventHeadline } from "@/lib/events";
 import { getEvents } from "@/lib/eventsDb";
+import { createCarouselPost, findChannels, uploadImage } from "@/lib/social/buffer";
+import { caption } from "@/lib/social/caption";
 import { pickSlides, weekRange } from "@/lib/social/pick";
 import { fetchPosters } from "@/lib/social/posters";
 import { renderCarousel } from "@/lib/social/slides";
@@ -15,6 +17,11 @@ export const maxDuration = 60;
 // Vorschau ohne Buffer, nur mit CRON_SECRET:
 //   curl -H "Authorization: Bearer $CRON_SECRET" ".../api/cron/social?dry=1"
 //   curl -H "Authorization: Bearer $CRON_SECRET" ".../api/cron/social?dry=1&slide=0" > title.png
+//
+// Echter Lauf (Vercel-Cron, montags 07:00 UTC): Bilder zu Buffer hochladen
+// und je Kanal (Instagram, TikTok) einen Post anlegen. Ohne
+// SOCIAL_AUTOPUBLISH=1 als Entwurf, den Henrik in Buffer freigibt; damit in
+// die Warteschlange. Scheitert ein Kanal, wird der andere trotzdem angelegt.
 //
 // Die Poster der Veranstalter stehen nur in dieser Vorschau hinter dem
 // Secret und in Buffer — nie oeffentlich auf fightbase.io.
@@ -34,12 +41,44 @@ export async function GET(req: Request) {
   }
 
   const url = new URL(req.url);
-  if (url.searchParams.get("dry") !== "1") {
-    return NextResponse.json({ error: "not_implemented" }, { status: 400 });
+  const dry = url.searchParams.get("dry") === "1";
+  if (!dry && !process.env.BUFFER_API_KEY) {
+    return NextResponse.json({ error: "buffer_not_configured" }, { status: 503 });
   }
 
   const { range, slides, posters } = await build(new Date());
   if (!slides.length) return NextResponse.json({ range, skipped: "too_few_events" });
+
+  if (!dry) {
+    const publish = process.env.SOCIAL_AUTOPUBLISH === "1";
+    try {
+      const images = await renderCarousel(slides, posters, range);
+      const { organizationId, channels } = await findChannels();
+      const assetIds: string[] = [];
+      for (const [i, png] of images.entries()) {
+        assetIds.push(await uploadImage(organizationId, png, `fightbase-${range.from}-${i}.png`));
+      }
+      const text = caption(slides, range.from, range.to);
+      const results = await Promise.all(
+        channels.map(async (c) => ({
+          service: c.service,
+          ...(await createCarouselPost({
+            channelId: c.id,
+            service: c.service,
+            text,
+            assetIds,
+            title: "This week in combat sports",
+            publish,
+          })),
+        }))
+      );
+      return NextResponse.json({ range, slides: slides.length, publish, channels: results });
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      console.error("[cron/social]", message);
+      return NextResponse.json({ range, error: message }, { status: 502 });
+    }
+  }
 
   const slideParam = url.searchParams.get("slide");
   if (slideParam !== null) {
