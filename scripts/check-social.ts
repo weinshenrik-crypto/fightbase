@@ -15,7 +15,13 @@ import { caption, dateLine, rangeLine, timeLine } from "../lib/social/caption";
 import { isDecodableImage, ogImageUrl, posterAllowed } from "../lib/social/posters";
 import { renderCarousel } from "../lib/social/slides";
 import { postInput, tusMetadata } from "../lib/social/buffer";
+import { ffmpegArgs, renderShort, SECONDS_PER_SLIDE, VIDEO_SIZE } from "../lib/social/video";
 import type { FightEvent } from "../lib/events";
+import { execFile } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import ffmpegPath from "ffmpeg-static";
 
 let failures = 0;
 const check = (label: string, ok: boolean) => {
@@ -193,6 +199,34 @@ check("tus-Metadaten", tusMetadata("a.png", "org1") === "filename YS5wbmc=,organ
   check("TikTok-Titel", JSON.stringify(live.metadata) === '{"tiktok":{"title":"T"}}');
 }
 
+// --- Video fuer YouTube Shorts -------------------------------------------
+{
+  const args = ffmpegArgs(10, "/tmp/x", "/tmp/x/out.mp4").join(" ");
+  check("ffmpeg: 2 s je Bild", SECONDS_PER_SLIDE === 2 && args.includes("-framerate 1/2"));
+  check("ffmpeg: 1080x1920 mit Rand", args.includes("pad=1080:1920") && VIDEO_SIZE.height === 1920);
+  check("ffmpeg: Randfarbe aus Token base", args.toLowerCase().includes("0x0c0c0d"));
+  check(
+    "ffmpeg: H.264 yuv420p 30 fps ohne Ton",
+    args.includes("libx264") && args.includes("yuv420p") && args.includes("-r 30") && args.includes("-an")
+  );
+}
+
+/** Dauer eines MP4 in Sekunden, aus der Ausgabe von ffmpeg -i. */
+async function mp4DurationSeconds(mp4: Uint8Array): Promise<number> {
+  const dir = await mkdtemp(join(tmpdir(), "check-social-"));
+  try {
+    const file = join(dir, "v.mp4");
+    await writeFile(file, mp4);
+    const stderr = await new Promise<string>((resolve) =>
+      execFile(ffmpegPath as unknown as string, ["-hide_banner", "-i", file], (_e, _o, err) => resolve(err))
+    );
+    const m = stderr.match(/Duration: (\d+):(\d+):([\d.]+)/);
+    return m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : NaN;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
 // --- Rendering: kaputtes Poster kippt nicht die Woche (Review I1) --------
 async function renderChecks() {
   const a = ev({ date: "2026-12-08", promotion: "ONE", title: "ONE Fight Night 40" });
@@ -206,6 +240,14 @@ async function renderChecks() {
       { from: "2026-12-07", to: "2026-12-13" }
     );
     check(`kaputtes Poster -> eigene Karte, 4 Bilder (war ${images.length})`, images.length === 4);
+
+    const t0 = Date.now();
+    const mp4 = await renderShort(images);
+    const ms = Date.now() - t0;
+    check("Video: MP4 (ftyp)", Buffer.from(mp4.subarray(4, 8)).toString() === "ftyp");
+    const secs = await mp4DurationSeconds(mp4);
+    check(`Video: 4 Slides = 8 s (war ${secs})`, Math.abs(secs - 8) < 0.1);
+    console.log(`Video kodiert in ${ms} ms`);
   } catch (e) {
     check(`kaputtes Poster wirft nicht (${e instanceof Error ? e.message : e})`, false);
   }
