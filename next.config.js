@@ -26,9 +26,14 @@ const nextConfig = {
         "/sport/[sport]/opengraph-image",
         "/promotion/[promotion]/opengraph-image",
         "/fighters/[slug]/opengraph-image",
+        "/api/social/weekend",
         // Das woechentliche Social-Karussell zeichnet mit denselben Dateien.
         "/api/cron/social",
-      ].map((route) => [route, files])
+      ]
+        .map((route) => [route, files])
+        // Die Social-Karte eines Events liest zusaetzlich die Fighter-Fotos
+        // von der Platte (lib/socialCard.tsx).
+        .concat([["/api/social/event/[slug]", [...files, "./public/fighters/**"]]])
     );
   })(),
 

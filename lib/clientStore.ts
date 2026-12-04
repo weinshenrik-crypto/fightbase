@@ -176,3 +176,57 @@ export function useIsNativeApp(): boolean {
     () => false
   );
 }
+
+// ---------------------------------------------------------------------------
+
+const APP_BANNER_KEY = "fightbase:app-banner-dismissed";
+const APP_BANNER_EVENT = "fightbase:app-banner-changed";
+
+function readAppBannerDismissed(): boolean {
+  try {
+    return !!localStorage.getItem(APP_BANNER_KEY);
+  } catch {
+    // Nicht lesbar: Hinweis zeigen. Wegklicken wirkt dann nur fuer die Sitzung.
+    return false;
+  }
+}
+
+let appBannerCache: boolean | null = null;
+
+function subscribeAppBanner(onChange: () => void): () => void {
+  const handle = () => {
+    appBannerCache = readAppBannerDismissed();
+    onChange();
+  };
+  window.addEventListener("storage", handle);
+  window.addEventListener(APP_BANNER_EVENT, handle);
+  return () => {
+    window.removeEventListener("storage", handle);
+    window.removeEventListener(APP_BANNER_EVENT, handle);
+  };
+}
+
+/**
+ * Ob der App-Hinweis weggeklickt wurde. Serverseitig `true`, damit er nicht im
+ * vorgerenderten HTML steht und bei allen kurz aufblitzt.
+ */
+export function useAppBannerDismissed(): boolean {
+  return useSyncExternalStore(
+    subscribeAppBanner,
+    () => {
+      if (appBannerCache === null) appBannerCache = readAppBannerDismissed();
+      return appBannerCache;
+    },
+    () => true
+  );
+}
+
+export function dismissAppBanner(): void {
+  appBannerCache = true;
+  try {
+    localStorage.setItem(APP_BANNER_KEY, "1");
+  } catch {
+    // Nicht speicherbar: gilt trotzdem fuer diese Sitzung.
+  }
+  window.dispatchEvent(new Event(APP_BANNER_EVENT));
+}
