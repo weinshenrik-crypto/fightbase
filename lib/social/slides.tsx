@@ -113,7 +113,7 @@ function Line({ size, color, children, mt = 0 }: { size: number; color: string; 
 function EventText({ slide }: { slide: Slide }) {
   const e = slide.event;
   const { headline } = eventHeadline(e);
-  const time = timeLine(e.startsAt);
+  const time = timeLine(e.startsAt, e.date);
   const broadcaster = e.broadcaster === "-" || e.broadcaster === "TBA" ? "" : e.broadcaster.trim();
   return (
     <div style={{ display: "flex", flexDirection: "column", width: "100%" }}>
@@ -218,12 +218,19 @@ export async function renderCarousel(
   range: { from: string; to: string }
 ): Promise<Uint8Array[]> {
   const assets = await loadOgAssets();
-  const nodes = [
-    <TitleSlide key="t" from={range.from} to={range.to} count={slides.length} />,
-    ...slides.map((s) => <EventSlide key={s.event.id} slide={s} poster={posters.get(s.event.id)} assets={assets} />),
-    <OutroSlide key="o" />,
-  ];
-  const out: Uint8Array[] = [];
-  for (const node of nodes) out.push(await png(node, assets));
+  const out: Uint8Array[] = [await png(<TitleSlide from={range.from} to={range.to} count={slides.length} />, assets)];
+  for (const s of slides) {
+    const poster = posters.get(s.event.id);
+    try {
+      out.push(await png(<EventSlide slide={s} poster={poster} assets={assets} />, assets));
+    } catch (err) {
+      // Ein Poster, das Satori nicht lesen kann, darf nicht die ganze Woche
+      // kippen: dieselbe Slide ohne Poster. Ohne Poster muss es klappen.
+      if (!poster) throw err;
+      console.warn(`[social] Poster fuer ${s.event.id} nicht lesbar, eigene Karte`);
+      out.push(await png(<EventSlide slide={s} assets={assets} />, assets));
+    }
+  }
+  out.push(await png(<OutroSlide />, assets));
   return out;
 }

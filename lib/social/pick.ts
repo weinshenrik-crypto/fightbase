@@ -61,20 +61,3 @@ export function pickSlides(events: FightEvent[], now: Date): Slide[] {
     .sort((a, b) => a.event.date.localeCompare(b.event.date));
   return slides.length < MIN_SLIDES ? [] : slides;
 }
-
-/**
- * Bild-URLs, die innerhalb derselben Quelle mehr als einmal vorkommen — das
- * Standardbild einer Seite, kein Poster (Matchroom setzt auf jeder Eventseite
- * dasselbe og:image).
- */
-export function standardImages(pages: { source: string; image: string | null }[]): Set<string> {
-  const seen = new Map<string, number>();
-  for (const { source, image } of pages) {
-    if (!image) continue;
-    const key = `${source}\n${image}`;
-    seen.set(key, (seen.get(key) ?? 0) + 1);
-  }
-  const out = new Set<string>();
-  for (const [key, count] of seen) if (count > 1) out.add(key.split("\n")[1]);
-  return out;
-}

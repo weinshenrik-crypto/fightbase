@@ -30,7 +30,9 @@ async function build(now: Date) {
   const events = await getEvents({ fresh: true });
   const range = weekRange(now);
   const slides = pickSlides(events, now);
-  const posters = slides.length ? await fetchPosters(slides, events.filter((e) => e.date >= range.from)) : new Map();
+  // Der ganze Bestand als Vergleich, nicht nur die kommenden: Hat eine Quelle
+  // gerade nur ein Event, faellt ihr Standardbild sonst nicht auf.
+  const posters = slides.length ? await fetchPosters(slides, events) : new Map();
   return { range, slides, posters };
 }
 
@@ -54,10 +56,11 @@ export async function GET(req: Request) {
     try {
       const images = await renderCarousel(slides, posters, range);
       const { organizationId, channels } = await findChannels();
-      const assetIds: string[] = [];
-      for (const [i, png] of images.entries()) {
-        assetIds.push(await uploadImage(organizationId, png, `fightbase-${range.from}-${i}.png`));
-      }
+      // Parallel: zehn Uploads nacheinander kosten sonst einen guten Teil der
+      // 60 Sekunden. Buffer erlaubt 30 je Minute.
+      const assetIds = await Promise.all(
+        images.map((png, i) => uploadImage(organizationId, png, `fightbase-${range.from}-${i}.png`))
+      );
       const text = caption(slides, range.from, range.to);
       const results = await Promise.all(
         channels.map(async (c) => ({

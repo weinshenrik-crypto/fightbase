@@ -368,7 +368,9 @@ curl -H "Authorization: Bearer $CRON_SECRET" "http://localhost:3000/api/cron/soc
   am selben Tag als eine Slide. Unter zwei Events kein Post.
 - **fightbase.io steht auf jeder Slide** und in der Caption — der Zweck ist,
   Leute auf die Seite zu bringen.
-- **Uhrzeit nur mit `starts_at`**, dann in ET und GMT. Keine Paarung erfinden.
+- **Uhrzeit nur mit `starts_at`**, dann in ET und GMT. Liegt sie dort auf
+  einem anderen Tag als das Datum der Slide, steht der Wochentag davor
+  („SAT 8:00 PM ET“). Keine Paarung erfinden.
 
 **Fremde Bilder — bewusste Ausnahme.** Für dieses Karussell hat Henrik die
 Regel „keine Fotos echter Kämpfer“ (siehe „Nicht tun“) aufgehoben und trägt
@@ -378,9 +380,12 @@ anbietet; die Bilder gehen nur an Buffer und werden von fightbase.io nicht
 ausgeliefert. Für die Website gilt die Regel unverändert.
 
 Praktisch liefert derzeit nur **ONE** echte Poster. Matchroom setzt auf
-jeder Eventseite dasselbe Standardbild — `lib/social/posters.ts` liest je
-Quelle bis zu drei Seiten und verwirft ein Bild, das mehrfach vorkommt. Alle
-anderen Events bekommen eine eigene Karte.
+jeder Eventseite dasselbe Standardbild. `lib/social/posters.ts` liest je
+Quelle mehrere Seiten (auch vergangener Events) und nimmt ein Bild nur, wenn
+mindestens zwei andere Seiten derselben Quelle ein *anderes* Bild liefern —
+im Zweifel kein Poster. Die Bytes müssen JPEG oder PNG sein, die ganze
+Posterphase hat 15 Sekunden. Kann Satori ein Poster trotzdem nicht lesen,
+bekommt nur dieses Event die eigene Karte.
 
 Buffer hält die Bilder selbst (Upload per tus an `uploads.buffer.com`),
 Kanäle werden über `service` gefunden, nicht über hart codierte IDs.

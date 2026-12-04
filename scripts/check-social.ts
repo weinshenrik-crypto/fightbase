@@ -10,9 +10,10 @@
 // in UTC bzw. ueber Intl laufen, nicht ueber die Zone des Rechners.
 process.env.TZ = "Pacific/Auckland";
 
-import { isTba, pickSlides, standardImages, weekRange } from "../lib/social/pick";
+import { isTba, pickSlides, weekRange } from "../lib/social/pick";
 import { caption, dateLine, rangeLine, timeLine } from "../lib/social/caption";
-import { ogImageUrl } from "../lib/social/posters";
+import { isDecodableImage, ogImageUrl, posterAllowed } from "../lib/social/posters";
+import { renderCarousel } from "../lib/social/slides";
 import { postInput, tusMetadata } from "../lib/social/buffer";
 import type { FightEvent } from "../lib/events";
 
@@ -98,34 +99,31 @@ check("isTba not yet announced", isTba(ev({ main: "Main event not yet announced"
 check("isTba Card TBA", isTba(ev({ main: "Card TBA" })));
 check("isTba Turnier nein", !isTba(ev({ main: "Gi divisions" })));
 
-// --- standardImages -------------------------------------------------------
-{
-  const s = standardImages([
-    { source: "matchroom", image: "X" },
-    { source: "matchroom", image: "X" },
-    { source: "one", image: "A" },
-    { source: "one", image: "B" },
-    { source: "x", image: null },
-  ]);
-  check("Standardbild erkannt", s.size === 1 && s.has("X"));
-  const cross = standardImages([
-    { source: "a", image: "Y" },
-    { source: "b", image: "Y" },
-  ]);
-  check("gleiche URL, verschiedene Quellen zaehlt nicht", cross.size === 0);
-}
-
 // --- Datum und Uhrzeit ----------------------------------------------------
 check(`dateLine (war ${dateLine("2026-12-12")})`, dateLine("2026-12-12") === "SAT DEC 12");
+// Review I3: Die Uhrzeit darf nicht stillschweigend auf einem anderen Tag
+// liegen als das Datum der Slide.
 check(
-  `timeLine Winter (war ${timeLine("2026-12-12T01:30:00Z")})`,
-  timeLine("2026-12-12T01:30:00Z") === "8:30 PM ET · 1:30 AM GMT"
+  `timeLine gleicher Tag (war ${timeLine("2026-12-12T01:30:00Z", "2026-12-11")})`,
+  timeLine("2026-12-12T01:30:00Z", "2026-12-11") === "8:30 PM ET · SAT 1:30 AM GMT"
 );
 check(
-  `timeLine Sommer (war ${timeLine("2026-07-12T00:30:00Z")})`,
-  timeLine("2026-07-12T00:30:00Z") === "8:30 PM ET · 12:30 AM GMT"
+  `timeLine ONE Bangkok -> US am Vortag (war ${timeLine("2026-12-13T01:00:00Z", "2026-12-13")})`,
+  timeLine("2026-12-13T01:00:00Z", "2026-12-13") === "SAT 8:00 PM ET · 1:00 AM GMT"
 );
-check("timeLine ohne Zeit", timeLine(undefined) === null);
+check(
+  `timeLine US-Karte -> GMT am Folgetag (war ${timeLine("2026-12-13T03:00:00Z", "2026-12-12")})`,
+  timeLine("2026-12-13T03:00:00Z", "2026-12-12") === "10:00 PM ET · SUN 3:00 AM GMT"
+);
+check(
+  `timeLine Sommer (war ${timeLine("2026-07-12T00:30:00Z", "2026-07-11")})`,
+  timeLine("2026-07-12T00:30:00Z", "2026-07-11") === "8:30 PM ET · SUN 12:30 AM GMT"
+);
+check(
+  `timeLine beide am Tag (war ${timeLine("2026-12-12T18:00:00Z", "2026-12-12")})`,
+  timeLine("2026-12-12T18:00:00Z", "2026-12-12") === "1:00 PM ET · 6:00 PM GMT"
+);
+check("timeLine ohne Zeit", timeLine(undefined, "2026-12-12") === null);
 check(`rangeLine (war ${rangeLine("2026-12-07", "2026-12-13")})`, rangeLine("2026-12-07", "2026-12-13") === "Dec 7–13");
 check(
   `rangeLine Jahreswechsel (war ${rangeLine("2026-12-29", "2027-01-04")})`,
@@ -153,6 +151,35 @@ check("og:image content zuerst", ogImageUrl('<meta content="https://a/y.png" pro
 check("og:image fehlt", ogImageUrl("<html></html>") === null);
 check("og:image:width zaehlt nicht", ogImageUrl('<meta property="og:image:width" content="1200">') === null);
 
+// --- Poster: fail closed (Review I2) -------------------------------------
+{
+  const p = (id: string, source: string, image: string | null) => ({ id, source, image });
+  check("einzige Seite der Quelle -> kein Poster", !posterAllowed([p("a", "m", "X")], "a"));
+  check(
+    "andere Seiten der Quelle nicht lesbar -> kein Poster",
+    !posterAllowed([p("a", "m", "X"), p("b", "m", null), p("c", "m", null)], "a")
+  );
+  check(
+    "zwei andere Seiten mit eigenem Bild -> Poster",
+    posterAllowed([p("a", "one", "A"), p("b", "one", "B"), p("c", "one", "C")], "a")
+  );
+  check(
+    "Standardbild -> kein Poster",
+    !posterAllowed([p("a", "m", "X"), p("b", "m", "X"), p("c", "m", "Y")], "a")
+  );
+  check(
+    "gleiche URL bei anderer Quelle zaehlt nicht als Vergleich",
+    !posterAllowed([p("a", "m", "X"), p("b", "n", "Y"), p("c", "n", "Z")], "a")
+  );
+  check("Seite ohne Bild -> kein Poster", !posterAllowed([p("a", "one", null), p("b", "one", "B"), p("c", "one", "C")], "a"));
+}
+
+// --- Bildbytes (Review I1) -------------------------------------------------
+check("JPEG erkannt", isDecodableImage(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0])));
+check("PNG erkannt", isDecodableImage(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])));
+check("WebP als image/jpeg abgelehnt", !isDecodableImage(new TextEncoder().encode("RIFF\0\0\0\0WEBPVP8 ")));
+check("Muell abgelehnt", !isDecodableImage(new Uint8Array([1, 2, 3])));
+
 // --- Buffer ---------------------------------------------------------------
 check("tus-Metadaten", tusMetadata("a.png", "org1") === "filename YS5wbmc=,organizationId b3JnMQ==");
 {
@@ -166,8 +193,28 @@ check("tus-Metadaten", tusMetadata("a.png", "org1") === "filename YS5wbmc=,organ
   check("TikTok-Titel", JSON.stringify(live.metadata) === '{"tiktok":{"title":"T"}}');
 }
 
-if (failures > 0) {
-  console.error(`\n${failures} Pruefung(en) fehlgeschlagen.`);
-  process.exit(1);
+// --- Rendering: kaputtes Poster kippt nicht die Woche (Review I1) --------
+async function renderChecks() {
+  const a = ev({ date: "2026-12-08", promotion: "ONE", title: "ONE Fight Night 40" });
+  const b = ev({ date: "2026-12-09", promotion: "UFC", title: "UFC 323" });
+  // Gueltiger PNG-Kopf, danach Muell: besteht die Byte-Pruefung, Satori scheitert.
+  const broken = "data:image/png;base64," + Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]).toString("base64");
+  try {
+    const images = await renderCarousel(
+      [{ event: a, count: 1 }, { event: b, count: 1 }],
+      new Map([[a.id, broken]]),
+      { from: "2026-12-07", to: "2026-12-13" }
+    );
+    check(`kaputtes Poster -> eigene Karte, 4 Bilder (war ${images.length})`, images.length === 4);
+  } catch (e) {
+    check(`kaputtes Poster wirft nicht (${e instanceof Error ? e.message : e})`, false);
+  }
 }
-console.log("Social: alle Pruefungen bestanden.");
+
+renderChecks().then(() => {
+  if (failures > 0) {
+    console.error(`\n${failures} Pruefung(en) fehlgeschlagen.`);
+    process.exit(1);
+  }
+  console.log("Social: alle Pruefungen bestanden.");
+});
