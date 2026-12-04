@@ -66,7 +66,13 @@ export function tusMetadata(filename: string, organizationId: string): string {
  * Laedt eine Datei (PNG oder MP4) hoch und gibt die Asset-ID zurueck. Bei
  * Datei-Uploads meldet Buffer sofort "ready"; alles andere ist ein Fehler.
  */
-export async function uploadFile(organizationId: string, bytes: Uint8Array, filename: string): Promise<string> {
+export async function uploadFile(
+  organizationId: string,
+  bytes: Uint8Array,
+  filename: string,
+  opts: { signal?: AbortSignal; retry?: boolean } = {}
+): Promise<string> {
+  const retry = opts.retry ?? true;
   for (let attempt = 0; attempt < 2; attempt++) {
     const res = await fetch(UPLOADS, {
       method: "POST",
@@ -78,9 +84,9 @@ export async function uploadFile(organizationId: string, bytes: Uint8Array, file
         "Upload-Metadata": tusMetadata(filename, organizationId),
       },
       body: Buffer.from(bytes),
-      signal: AbortSignal.timeout(30000),
+      signal: opts.signal ? AbortSignal.any([AbortSignal.timeout(30000), opts.signal]) : AbortSignal.timeout(30000),
     });
-    if (res.status === 429 && attempt === 0) {
+    if (res.status === 429 && attempt === 0 && retry) {
       const wait = Math.min(30, Number(res.headers.get("retry-after")) || 5);
       await new Promise((r) => setTimeout(r, wait * 1000));
       continue;
@@ -90,6 +96,22 @@ export async function uploadFile(organizationId: string, bytes: Uint8Array, file
     throw new Error(`buffer upload: HTTP ${res.status}${body.message ? ` ${body.message}` : ""}`);
   }
   throw new Error("buffer upload: rate limited");
+}
+
+export type ChannelResult = { service: Service; ok: boolean; postId?: string; message?: string };
+
+/**
+ * Ergebnis eines Kanalzweigs (Karussell oder Video) aus Promise.allSettled.
+ * Scheitert ein Zweig als Ganzes, wird er zu einem Fehler je Kanal — so
+ * verdeckt ein kaputter Bild-Upload nicht, was mit YouTube passiert ist.
+ */
+export function settle<T extends { service: Service }>(
+  r: PromiseSettledResult<T[]>,
+  services: Service[]
+): (T | ChannelResult)[] {
+  if (r.status === "fulfilled") return r.value;
+  const message = r.reason instanceof Error ? r.reason.message : String(r.reason);
+  return services.map((service) => ({ service, ok: false, message }));
 }
 
 export type CarouselPost = {

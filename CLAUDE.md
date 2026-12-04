@@ -431,7 +431,12 @@ TikTok trotzdem raus und YouTube steht als Fehler in der Antwort.
 Binärdatei über `__dirname`. Deshalb steht es in `serverExternalPackages`,
 und die Datei steht für `/api/cron/social` in
 `outputFileTracingIncludes` (`next.config.js`). Fehlt eins davon, läuft es
-lokal und bricht auf Vercel mit ENOENT ab.
+lokal und bricht auf Vercel mit ENOENT ab. Das Paket ist bewusst eine
+**optionalDependency** und wird erst beim Video dynamisch geladen: Sein
+Install-Skript lädt die Binärdatei von GitHub, und ein gescheiterter
+Download soll nur das Video kosten, nicht `npm ci` und den Website-Deploy.
+Das Video hat außerdem ein eigenes Zeitbudget (50 s ab Aufruf, unter 15 s
+Rest wird es mit `time_budget` übersprungen).
 
 ## Linkvorschau (Open Graph)
 

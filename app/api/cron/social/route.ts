@@ -1,12 +1,19 @@
 import { NextResponse } from "next/server";
 import { eventHeadline } from "@/lib/events";
 import { getEvents } from "@/lib/eventsDb";
-import { createCarouselPost, findChannels, uploadFile, youtubeTitle, type Service } from "@/lib/social/buffer";
+import {
+  createCarouselPost,
+  findChannels,
+  settle,
+  uploadFile,
+  youtubeTitle,
+  type ChannelResult,
+} from "@/lib/social/buffer";
 import { caption } from "@/lib/social/caption";
 import { pickSlides, weekRange } from "@/lib/social/pick";
 import { fetchPosters } from "@/lib/social/posters";
 import { renderCarousel } from "@/lib/social/slides";
-import { renderShort } from "@/lib/social/video";
+import { MIN_VIDEO_MS, renderShort, videoTimeLeft } from "@/lib/social/video";
 
 export const dynamic = "force-dynamic";
 // Poster abrufen und zehn PNGs zeichnen dauert laenger als die Vorgabe.
@@ -41,6 +48,7 @@ async function build(now: Date) {
 }
 
 export async function GET(req: Request) {
+  const startedAt = Date.now();
   const auth = req.headers.get("authorization");
   if (!process.env.CRON_SECRET || auth !== `Bearer ${process.env.CRON_SECRET}`) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
@@ -90,11 +98,21 @@ export async function GET(req: Request) {
       // Das Video hat seinen eigenen Fehlerpfad: ffmpeg fehlt im Deployment,
       // Zeitueberschreitung, Upload abgelehnt — dann bleibt es ein
       // Kanalfehler, das Karussell geht trotzdem raus.
-      const short = async (): Promise<{ service: Service; ok: boolean; postId?: string; message?: string }[]> => {
+      // Eigenes Zeitbudget: Vercel bricht nach 60 s ab, und dann ginge auch
+      // die Antwort mit den Karussell-Ergebnissen verloren.
+      const short = async (): Promise<ChannelResult[]> => {
         if (!youtube.length) return [];
+        const left = videoTimeLeft(startedAt, Date.now());
+        if (left < MIN_VIDEO_MS) {
+          return youtube.map((c) => ({ service: c.service, ok: false, message: "time_budget" }));
+        }
         try {
-          const mp4 = await renderShort(images);
-          const videoId = await uploadFile(organizationId, mp4, `fightbase-${range.from}.mp4`);
+          const signal = AbortSignal.timeout(left);
+          const mp4 = await renderShort(images, signal);
+          const videoId = await uploadFile(organizationId, mp4, `fightbase-${range.from}.mp4`, {
+            signal,
+            retry: false,
+          });
           return Promise.all(
             youtube.map(async (c) => ({
               service: c.service,
@@ -116,8 +134,11 @@ export async function GET(req: Request) {
         }
       };
 
-      const [a, b] = await Promise.all([carousel(), short()]);
-      const results = [...a, ...b];
+      const [a, b] = await Promise.allSettled([carousel(), short()]);
+      const results = [
+        ...settle(a, imageChannels.map((c) => c.service)),
+        ...settle(b, youtube.map((c) => c.service)),
+      ];
       return NextResponse.json({ range, slides: slides.length, publish, channels: results });
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);

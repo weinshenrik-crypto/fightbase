@@ -14,14 +14,21 @@ import { isTba, pickSlides, weekRange } from "../lib/social/pick";
 import { caption, dateLine, rangeLine, timeLine } from "../lib/social/caption";
 import { isDecodableImage, ogImageUrl, posterAllowed } from "../lib/social/posters";
 import { renderCarousel } from "../lib/social/slides";
-import { postInput, tusMetadata, youtubeTitle } from "../lib/social/buffer";
-import { ffmpegArgs, renderShort, SECONDS_PER_SLIDE, VIDEO_SIZE } from "../lib/social/video";
+import { postInput, settle, tusMetadata, uploadFile, youtubeTitle } from "../lib/social/buffer";
+import {
+  ffmpegArgs,
+  MIN_VIDEO_MS,
+  renderShort,
+  resolveFfmpeg,
+  SECONDS_PER_SLIDE,
+  VIDEO_SIZE,
+  videoTimeLeft,
+} from "../lib/social/video";
 import type { FightEvent } from "../lib/events";
 import { execFile } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import ffmpegPath from "ffmpeg-static";
 
 let failures = 0;
 const check = (label: string, ok: boolean) => {
@@ -236,6 +243,55 @@ check("tus-Metadaten", tusMetadata("a.png", "org1") === "filename YS5wbmc=,organ
   );
 }
 
+// Review I1: ffmpeg-static ist optional. Fehlt es (Download beim Install
+// gescheitert), darf das nur das Video kosten, nicht den Import der Route.
+let ffmpegBin: string | null = null;
+
+async function reviewChecks() {
+  for (const [label, load] of [
+    ["Modul fehlt", () => Promise.reject(new Error("Cannot find module 'ffmpeg-static'"))],
+    ["Pfad null", () => Promise.resolve({ default: null })],
+  ] as const) {
+    const err = await resolveFfmpeg(load as () => Promise<{ default: string | null }>).catch((e: Error) => e.message);
+    check(`ffmpeg ${label} -> ffmpeg_missing (war ${err})`, err === "ffmpeg_missing");
+  }
+  ffmpegBin = await resolveFfmpeg().catch(() => null);
+
+  // Review I2: Zeitbudget. 60 s Vercel, 10 s Reserve fuer die Antwort.
+  check("Budget: frisch 50 s", videoTimeLeft(1000, 1000) === 50000);
+  check("Budget: nach 40 s unter Mindestzeit", videoTimeLeft(0, 40000) < MIN_VIDEO_MS);
+  const aborted = AbortSignal.abort();
+  const r = await renderShort([new Uint8Array([1])], aborted).then(() => "ok", () => "abgebrochen");
+  check(`renderShort mit abgelaufenem Signal bricht ab (war ${r})`, r === "abgebrochen");
+
+  process.env.BUFFER_API_KEY ||= "test";
+  const realFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = (async () => {
+    calls++;
+    return new Response("{}", { status: 429, headers: { "retry-after": "1" } });
+  }) as typeof fetch;
+  try {
+    await uploadFile("org", new Uint8Array([1]), "v.mp4", { retry: false }).catch(() => null);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  check(`Video-Upload ohne 429-Wiederholung (Aufrufe: ${calls})`, calls === 1);
+
+  // Review I3: Scheitert das Karussell, bleibt das Ergebnis der anderen sichtbar.
+  const failed = settle({ status: "rejected", reason: new Error("upload kaputt") }, ["instagram", "tiktok"]);
+  check(
+    "Karussell-Fehler je Kanal",
+    JSON.stringify(failed) ===
+      JSON.stringify([
+        { service: "instagram", ok: false, message: "upload kaputt" },
+        { service: "tiktok", ok: false, message: "upload kaputt" },
+      ])
+  );
+  const fine = settle({ status: "fulfilled", value: [{ service: "youtube" as const, ok: true }] }, ["youtube"]);
+  check("Erfolg unveraendert", JSON.stringify(fine) === '[{"service":"youtube","ok":true}]');
+}
+
 /** Dauer eines MP4 in Sekunden, aus der Ausgabe von ffmpeg -i. */
 async function mp4DurationSeconds(mp4: Uint8Array): Promise<number> {
   const dir = await mkdtemp(join(tmpdir(), "check-social-"));
@@ -243,7 +299,7 @@ async function mp4DurationSeconds(mp4: Uint8Array): Promise<number> {
     const file = join(dir, "v.mp4");
     await writeFile(file, mp4);
     const stderr = await new Promise<string>((resolve) =>
-      execFile(ffmpegPath as unknown as string, ["-hide_banner", "-i", file], (_e, _o, err) => resolve(err))
+      execFile(ffmpegBin!, ["-hide_banner", "-i", file], (_e, _o, err) => resolve(err))
     );
     const m = stderr.match(/Duration: (\d+):(\d+):([\d.]+)/);
     return m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : NaN;
@@ -266,6 +322,10 @@ async function renderChecks() {
     );
     check(`kaputtes Poster -> eigene Karte, 4 Bilder (war ${images.length})`, images.length === 4);
 
+    if (!ffmpegBin) {
+      console.warn("WARNUNG: ffmpeg-static nicht installiert, Video-Test uebersprungen");
+      return;
+    }
     const t0 = Date.now();
     const mp4 = await renderShort(images);
     const ms = Date.now() - t0;
@@ -278,7 +338,7 @@ async function renderChecks() {
   }
 }
 
-renderChecks().then(() => {
+reviewChecks().then(renderChecks).then(() => {
   if (failures > 0) {
     console.error(`\n${failures} Pruefung(en) fehlgeschlagen.`);
     process.exit(1);
