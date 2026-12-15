@@ -1,187 +1,194 @@
 // Ringen: United World Wrestling.
 //
-// CLAUDE.md: uww.org/events, nicht /calendar (das gibt es nicht, 404).
+// Quelle ist der Kalender-Dienst, aus dem uww.org/events selbst seine Tabelle
+// füllt: `POST https://uwworg-api.uww.org/rpc/v1/event/calendar` mit
+// `{"json":{"year":2027}}` (oRPC). Antwort: `{"json":[…]}` mit allen Terminen
+// des Jahres. Öffentlich, ohne Zugangsdaten — die Seite ruft ihn aus jedem
+// Browser so auf. Geprüft am 15.12.2026.
 //
-// **Die Seite wurde im September 2026 neu gebaut und liefert ihre Termine nicht
-// mehr im HTML aus.** Vorher stand dort eine serverseitig gerenderte Tabelle mit
-// eigenen Spalten für Altersklasse, Turniertyp und Stil (`class="table-data
-// category"` und Geschwister); daran hing der alte Parser. Jetzt kommt ein
-// React-Gerüst: 16 leere `<tr>`, die der Browser nachträglich füllt. Ein Fetch
-// sieht davon nichts — der erste echte Cron-Lauf am 14.09.2026 meldete deshalb
-// "UWW: Eventtabelle nicht gefunden" und legte nichts an.
+// Geschichte, damit niemand die alten Wege noch einmal versucht:
 //
-// Zwei Wege wurden geprüft und verworfen:
+//   bis Sept. 2026  serverseitig gerenderte Tabelle auf /events.
+//   Sept. 2026      Umbau auf React. Übrig blieb ein ld+json-Block mit den
+//                   nächsten **drei** Terminen; daran hing dieser Parser.
+//   Dez. 2026       zweiter Umbau (Next.js). Der ld+json-Block ist weg, der
+//                   Import meldete "kein SportsEvent im ld+json" und legte
+//                   seit Mitte November nichts mehr an. Im HTML steckt jetzt
+//                   nur noch das laufende Jahr als RSC-Payload — für Termine
+//                   im nächsten Jahr reicht das nicht.
 //
-//   athena.uww.org/api/public/competitions[/<id>/schedules]  — die Seite nennt
-//     diese API selbst, aber sie antwortet ohne Zugangsdaten mit HTTP 401.
-//   Die Tabelle im Browser rendern (Chromium in der Cron-Route) — für eine
-//     Handvoll Termine pro Jahr die falsche Größenordnung, und es macht den
-//     Job von einer Browser-Installation abhängig.
+//   athena.uww.org/api/public/competitions antwortet weiter mit 401 — daran
+//   nicht vorbeibauen. Der Dienst hier ist ein anderer: der, den die
+//   öffentliche Seite ohne Anmeldung benutzt.
 //
-// Übrig bleibt der strukturierte Datenblock, den die Seite für Suchmaschinen
-// mitliefert: ein `application/ld+json` mit `@graph` -> `ItemList` ->
-// `SportsEvent`. Der ist sauber typisiert (startDate, endDate, name, location,
-// url) und steht im HTML. Sein Preis steht in `numberOfItems`: **drei** — die
-// nächsten drei Termine, egal welche Filter oder Seitenzahlen man an die URL
-// hängt (geprüft mit ?page=1, ?page=2, ?type=ranking-series).
+// Der Dienst liefert wieder eigene Felder für Altersklasse (`age`), Turniertyp
+// (`event_type`) und Stile (`sport`) — gefiltert wird also über Daten, nicht
+// mehr über den Turniernamen:
 //
-// Diese Quelle deckt Ringen also nur noch dünn ab. Das ist bewusst so und steht
-// auch auf der Sport-Landingpage (lib/sportGuides.ts, "Why this calendar is
-// short") — lieber eine ehrliche Lücke als erfundene Termine.
+//   Altersklasse  `age` muss "senior" enthalten. Kombinierte Turniere ("U17,
+//                 U20, Senior African Championships") zählen damit.
+//   Turniertyp    WM, Kontinentalmeisterschaften, Ranking Series, Spiele
+//                 (Olympia, Kontinentalspiele) und die Beach World Series.
+//                 Nicht: "international-tournament" (nationale Opens, ~75 im
+//                 Jahr — sie würden den Kalender fluten) und "championships"
+//                 (dort stehen U15-Turniere und Kazaq Kuresi).
+//   Disziplin     mindestens ein Ringstil: fs, gr, ww oder bw (Beach). Gürtel-
+//                 ringen (al_*), Kazaq Kuresi (kk), Grappling (gp*),
+//                 Pankration (pk) und Amateur-MMA (amma) regelt die UWW auch,
+//                 sie sind aber kein Ringen.
 //
-// ---------------------------------------------------------------------------
-// Was die Filter jetzt schwächer macht, und warum sie trotzdem so aussehen
-// ---------------------------------------------------------------------------
-//
-// Der alte Parser filterte über zwei eigene Spalten der Tabelle: `category`
-// musste "Senior" enthalten, `style` einen der vier Ringstile. Beides gibt es im
-// JSON-LD nicht. Ersatz:
-//
-//   Altersklasse  Ausschlussliste über den Namen. UWW benennt Nachwuchs- und
-//                 Veteranentermine ausdrücklich ("U23 World Championships"),
-//                 die Senioren-WM heißt "Senior World Championships". Das ist
-//                 schwächer als eine eigene Spalte: Ein unbenanntes
-//                 Nachwuchsturnier käme durch.
-//   Turniertyp    Positivliste über den Namen, gleiche Absicht wie vorher —
-//                 nationale Opens sollen den Kalender nicht fluten. Sie fängt
-//                 zugleich den Rest des Altersklassen-Risikos ab: Ein
-//                 Jugendturnier ohne Marker im Namen müsste zusätzlich wie eine
-//                 WM oder Ranking Series heißen, um durchzurutschen.
-//   Disziplin     `sport` aus dem JSON-LD muss "Wrestling" sein, plus eine
-//                 Ausschlussliste für die Nicht-Ring-Disziplinen, die die UWW
-//                 ebenfalls regelt (Grappling, Pankration, Amateur-MMA,
-//                 Gürtelringen). Deren WMs würden sonst unter sport =
-//                 "Wrestling" falsch einsortiert.
-//
-// Nicht übernommen wird, was keine Altersklasse im Namen trägt und auch nicht
-// zu den großen Turniertypen gehört — dann steht es als Hinweis im Protokoll
-// und kann von Hand über /admin/events nachgetragen werden.
-//
-// Was im JSON-LD **nicht** steht: die Stile (Freestyle/Greco/Frauen). Deshalb
-// nennt `main` nur noch die Disziplin, nicht mehr die Stilliste. Raten wäre hier
-// dasselbe wie eine erfundene Paarung.
+// `candidate: true` heißt: Der Ausrichter steht noch nicht fest, die Städte
+// sind Bewerber. Dann bleibt `venue` leer und die Kandidaten stehen in der
+// Notiz — ein Bewerber ist kein Austragungsort.
 
 import {
   type EventSource,
   type SourceEvent,
   type SourceResult,
   SkipLog,
-  fetchText,
-  isoDate,
+  UA,
   slugify,
   today,
 } from "./types";
 
 const BASE = "https://uww.org";
-const URL = `${BASE}/events`;
+const API = "https://uwworg-api.uww.org/rpc/v1/event/calendar";
 
-/** Nachwuchs und Veteranen. UWW schreibt die Klasse in den Turniernamen. */
-const NON_SENIOR =
-  /\b(u-?\s?1[0-9]|u-?\s?2[0-3]|cadets?|juniors?|youth|schoolboys?|schoolgirls?|veterans?|masters?)\b/i;
-
-/**
- * Disziplinen, die die UWW ebenfalls regelt, die aber kein Ringen sind. Die
- * Stilspalte der alten Tabelle führte sie als PK, AMMA, GP, AL_FS, KK — im
- * JSON-LD bleibt nur der Name.
- */
-const NOT_WRESTLING =
-  /\b(grappling|pankration|amateur\s*mma|\bmma\b|belt\s*wrestling|alysh|kurash|sambo)\b/i;
-
-/**
- * Turniertypen, die in den Kalender gehören. Gleiche Grenze wie vorher: Im
- * alten Abruf standen 33 Senior-Einträge auf "International Tournament" —
- * nationale Opens, die den Kalender fluten würden. "Im Zweifel lieber
- * weggelassen."
- */
-const KEEP_TYPES: { label: string; test: RegExp }[] = [
-  { label: "World Championships", test: /\bworld\s+championships?\b/i },
-  { label: "World Series", test: /\bworld\s+series\b/i },
-  { label: "Ranking Series", test: /\branking\s+series\b/i },
-  { label: "World Cup", test: /\bworld\s+cup\b/i },
-  {
-    label: "Continental Championships",
-    test: /\b(european|asian|african|oceania|pan[-\s]?american|american)\s+championships?\b/i,
-  },
-  {
-    label: "Games",
-    test: /\b(olympic|asian|european|african|pan[-\s]?american|commonwealth|mediterranean)\s+games\b/i,
-  },
-];
-
-function keepType(name: string): string | null {
-  return KEEP_TYPES.find((t) => t.test.test(name))?.label ?? null;
-}
-
-/**
- * Was ausgetragen wird. Ohne die Stilspalte bleibt nur die Disziplin — und die
- * nur, wenn der Name sie nennt. Nie eine erfundene Paarung, nie geraten.
- */
-function mainFor(name: string): string {
-  return /\bbeach\s*wrestling\b/i.test(name) ? "Beach wrestling" : "Wrestling";
-}
-
-/** "2026-10-24T00:00:00.000Z" -> "2026-10-24", sonst null. */
-function dayOf(startDate: unknown): string | null {
-  if (typeof startDate !== "string") return null;
-  const m = startDate.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (!m) return null;
-  return isoDate(Number(m[1]), Number(m[2]), Number(m[3]));
-}
-
-/** Letztes Pfadsegment der Event-URL — die stabile ID der Quelle. */
-function keyOf(url: string): string {
-  return url.replace(/[?#].*$/, "").replace(/\/+$/, "").split("/").pop() ?? "";
-}
-
-type LdEvent = {
-  name?: unknown;
-  url?: unknown;
-  "@id"?: unknown;
-  sport?: unknown;
-  startDate?: unknown;
-  eventStatus?: unknown;
-  location?: { name?: unknown } | unknown;
+const KEEP_TYPES: Record<string, string> = {
+  "world-championships": "World Championships",
+  "continental-championships": "Continental Championships",
+  "ranking-series": "Ranking Series",
+  games: "Games",
+  "beach-wrestling-world-series": "Beach Wrestling World Series",
 };
 
-/**
- * Alle SportsEvent-Einträge aus den ld+json-Blöcken der Seite.
- *
- * Die Blöcke liegen als `@graph` vor, nicht als einzelnes Objekt — ein Parser,
- * der nur auf `@type` der obersten Ebene schaut, findet die Liste nicht.
- */
-function sportsEvents(html: string): LdEvent[] {
-  const out: LdEvent[] = [];
-  const blocks = html.matchAll(
-    /<script[^>]+type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/gi
-  );
-  for (const block of blocks) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(block[1]);
-    } catch {
-      continue; // Ein kaputter Block darf die anderen nicht mitnehmen.
+const STYLES: Record<string, string> = {
+  fs: "Freestyle",
+  gr: "Greco-Roman",
+  ww: "Women's wrestling",
+  bw: "Beach wrestling",
+};
+
+/** Verschoben oder abgesagt steht bei der UWW nur im Titel. */
+const NOT_ON = /\b(postponed|cancell?ed)\b/i;
+
+export type UwwEvent = {
+  title?: unknown;
+  slug?: unknown;
+  date?: { start?: unknown } | null;
+  location?: {
+    city?: { name?: unknown; country?: { name?: unknown } | null }[] | null;
+    candidate?: unknown;
+  } | null;
+  event_type?: unknown;
+  age?: unknown;
+  sport?: unknown;
+};
+
+const strings = (v: unknown): string[] =>
+  Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+
+function places(e: UwwEvent): string[] {
+  return (e.location?.city ?? [])
+    .map((c) => {
+      const city = typeof c?.name === "string" ? c.name.trim() : "";
+      const country = typeof c?.country?.name === "string" ? c.country.name.trim() : "";
+      return [city, country].filter(Boolean).join(", ");
+    })
+    .filter(Boolean);
+}
+
+/** Reine Umwandlung, ohne Netz — `scripts/check-uww.ts` prüft sie. */
+export function toEvents(list: UwwEvent[], skip: SkipLog, now = today()): SourceEvent[] {
+  const events: SourceEvent[] = [];
+  const seen = new Set<string>();
+
+  for (const e of list) {
+    const title = typeof e.title === "string" ? e.title.trim() : "";
+    const key = typeof e.slug === "string" ? e.slug.trim() : "";
+    if (!title || !key) {
+      skip.add("Eintrag ohne Namen oder Slug", title || key || "leer");
+      continue;
     }
-    const nodes: unknown[] = [];
-    const push = (v: unknown) => {
-      if (Array.isArray(v)) nodes.push(...v);
-      else if (v && typeof v === "object") nodes.push(v);
-    };
-    push(parsed);
-    if (parsed && typeof parsed === "object" && "@graph" in parsed) {
-      push((parsed as { "@graph": unknown })["@graph"]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const type = typeof e.event_type === "string" ? KEEP_TYPES[e.event_type] : undefined;
+    if (!type) {
+      skip.add("Turniertyp zu klein für den Kalender", `${title} (${String(e.event_type)})`);
+      continue;
     }
-    for (const node of nodes) {
-      const n = node as { "@type"?: unknown; itemListElement?: unknown };
-      if (n["@type"] !== "ItemList" || !Array.isArray(n.itemListElement)) continue;
-      for (const entry of n.itemListElement) {
-        const item = (entry as { item?: unknown })?.item as
-          | { "@type"?: unknown }
-          | undefined;
-        if (item && item["@type"] === "SportsEvent") out.push(item as LdEvent);
-      }
+    if (!strings(e.age).includes("senior")) {
+      skip.add("keine Senior-Klasse", title);
+      continue;
     }
+    const styles = strings(e.sport).filter((s) => s in STYLES);
+    if (styles.length === 0) {
+      skip.add("keine Ringer-Disziplin (Gürtelringen, Grappling, Pankration)", title);
+      continue;
+    }
+    if (NOT_ON.test(title)) {
+      skip.add("verschoben oder abgesagt", title);
+      continue;
+    }
+
+    const m = typeof e.date?.start === "string" ? e.date.start.match(/^(\d{4}-\d{2}-\d{2})/) : null;
+    if (!m) {
+      skip.add("Datum nicht lesbar", title);
+      continue;
+    }
+    const date = m[1];
+    if (date < now) continue; // Vergangenes kommt jedes Mal mit, kein Protokoll wert.
+
+    const where = places(e);
+    const candidate = e.location?.candidate === true;
+    if (where.length === 0) {
+      skip.add("kein Austragungsort angegeben", title);
+      continue;
+    }
+
+    events.push({
+      // Die UWW-Titel sind generisch ("Senior World Championships"); Verband und
+      // Jahr machen sie eindeutig — dieselbe Form wie bisher.
+      slug: slugify(`uww-${title}-${date.slice(0, 4)}`),
+      date,
+      sport: "Wrestling",
+      promotion: "UWW",
+      title,
+      main: styles.map((s) => STYLES[s]).join(", "),
+      venue: candidate ? "" : where.join(" / "),
+      broadcaster: "-",
+      note: candidate
+        ? `United World Wrestling ${type}. Host not decided yet (candidates: ${where.join(" / ")}). Dates from the official UWW calendar.`
+        : `United World Wrestling ${type}. Dates from the official UWW calendar.`,
+      // Derselbe Schlüssel wie beim alten Parser (letztes Pfadsegment der
+      // Event-URL = Slug der UWW), damit die bestehenden Zeilen passen.
+      sourceKey: key,
+      sourceUrl: `${BASE}/events/${key}`,
+    });
   }
-  return out;
+  return events;
+}
+
+async function loadYear(year: number): Promise<{ list: UwwEvent[] } | { error: string }> {
+  try {
+    const res = await fetch(API, {
+      method: "POST",
+      headers: {
+        "User-Agent": UA,
+        "Content-Type": "application/json",
+        "Accept-Language": "en",
+      },
+      body: JSON.stringify({ json: { year } }),
+      cache: "no-store",
+    });
+    if (!res.ok) return { error: `UWW-Kalender ${year} antwortete mit HTTP ${res.status}` };
+    const body = (await res.json()) as { json?: unknown };
+    if (!Array.isArray(body?.json)) return { error: `UWW-Kalender ${year}: kein "json"-Array` };
+    return { list: body.json as UwwEvent[] };
+  } catch (e) {
+    return { error: `UWW-Kalender ${year} nicht lesbar: ${(e as Error).message}` };
+  }
 }
 
 export const uww: EventSource = {
@@ -191,107 +198,23 @@ export const uww: EventSource = {
 
   async load(): Promise<SourceResult> {
     const base = { id: "uww", label: "UWW (Ringen)" };
-    const res = await fetchText(URL);
-    if ("error" in res) return { ...base, events: [], skipped: [], error: res.error };
+    const year = Number(today().slice(0, 4));
 
-    const found = sportsEvents(res.text);
-    if (found.length === 0) {
-      // Lautstark scheitern statt still nichts anzulegen: Wenn die UWW auch
-      // diesen Block umbaut, soll das im Protokoll stehen und nicht als
-      // "0 neue Events" durchgehen.
-      return {
-        ...base,
-        events: [],
-        skipped: [],
-        error: "UWW: kein SportsEvent im strukturierten Datenblock (ld+json)",
-      };
+    // Laufendes und nächstes Jahr: Im Dezember steht das meiste im nächsten.
+    const list: UwwEvent[] = [];
+    for (const y of [year, year + 1]) {
+      const r = await loadYear(y);
+      if ("error" in r) return { ...base, events: [], skipped: [], error: r.error };
+      list.push(...r.list);
+    }
+    // Ein ganzes Jahr ohne einen Termin gibt es bei der UWW nicht. Leer heißt
+    // kaputt — lautstark melden statt "0 neue Events".
+    if (list.length === 0) {
+      return { ...base, events: [], skipped: [], error: "UWW: Kalender-Dienst lieferte keine Termine" };
     }
 
     const skip = new SkipLog();
-    const now = today();
-    const events: SourceEvent[] = [];
-
-    for (const item of found) {
-      const title = typeof item.name === "string" ? item.name.trim() : "";
-      const url =
-        typeof item.url === "string"
-          ? item.url
-          : typeof item["@id"] === "string"
-            ? (item["@id"] as string)
-            : "";
-      if (!title) {
-        skip.add("Eintrag ohne Turniernamen", url || "ohne URL");
-        continue;
-      }
-
-      const status = typeof item.eventStatus === "string" ? item.eventStatus : "";
-      if (status && !/EventScheduled/i.test(status)) {
-        skip.add("nicht angesetzt (abgesagt oder verlegt)", `${title} (${status})`);
-        continue;
-      }
-
-      const sport = typeof item.sport === "string" ? item.sport.trim() : "";
-      if (sport.toLowerCase() !== "wrestling" || NOT_WRESTLING.test(title)) {
-        skip.add(
-          "keine Ringer-Disziplin (Grappling, Pankration, Amateur-MMA)",
-          `${title} (${sport || "ohne Angabe"})`
-        );
-        continue;
-      }
-
-      if (NON_SENIOR.test(title)) {
-        skip.add("keine Senior-Klasse", title);
-        continue;
-      }
-
-      const type = keepType(title);
-      if (!type) {
-        skip.add("Turniertyp zu klein für den Kalender", title);
-        continue;
-      }
-
-      const date = dayOf(item.startDate);
-      if (!date) {
-        skip.add("Datum nicht lesbar", `${title} (${String(item.startDate)})`);
-        continue;
-      }
-      if (date < now) {
-        skip.add("liegt in der Vergangenheit", title);
-        continue;
-      }
-
-      const loc = item.location as { name?: unknown } | undefined;
-      const venue = typeof loc?.name === "string" ? loc.name.trim() : "";
-      if (!venue) {
-        skip.add("kein Austragungsort angegeben", title);
-        continue;
-      }
-
-      const sourceKey = keyOf(url);
-      if (!sourceKey) {
-        skip.add("keine Event-URL, also keine stabile ID", title);
-        continue;
-      }
-
-      events.push({
-        // Die UWW-Titel sind generisch ("Senior World Championships") und taugen
-        // so nicht als URL in einem Kalender mit neun Sportarten. Verband und
-        // Jahr machen sie eindeutig — dieselbe Form, die im Kalender schon steht
-        // ("uww-worlds-2026", "uww-zagreb-open-2027").
-        slug: slugify(`uww-${title}-${date.slice(0, 4)}`),
-        date,
-        sport: "Wrestling",
-        promotion: "UWW",
-        title,
-        main: mainFor(title),
-        venue,
-        broadcaster: "-",
-        note: `United World Wrestling ${type}. Dates from the official UWW calendar.`,
-        sourceKey,
-        sourceUrl: url.startsWith("http") ? url : `${BASE}${url}`,
-      });
-    }
-
+    const events = toEvents(list, skip);
     return { ...base, events, skipped: skip.list(), error: null };
   },
 };
