@@ -87,6 +87,14 @@ components/
   CookieBanner.tsx      Hinweis auf technisch notwendige Speicherung
   LegalShell.tsx        Zweisprachiger Rahmen der Rechtsseiten und von /about
   NativeAppBridge.tsx   No-op im Web; blendet in der Capacitor-App den Splash aus
+  RemindMeButton.tsx    "Per E-Mail erinnern" auf der Event-Seite, mit eigener
+                        Mini-Anmeldung. Besucher kommen ueber Google direkt auf
+                        /events/<slug> und sahen vorher nie, wofuer ein Konto
+                        gut ist. Der Wunsch wartet im localStorage
+                        (lib/pendingReminder.ts) und wird nach dem Login auf
+                        der Event-Seite oder der Startseite eingeloest. Die
+                        Mail schickt /api/cron/notify: 3 Tage vorher, bei
+                        knapperen Terminen beim naechsten Lauf.
 scripts/                Prüfskripte, von Hand und in der CI
                         (u.a. check-design-tokens.ts — siehe "Konventionen",
                         check-promotion-names.ts — siehe "Events pflegen")

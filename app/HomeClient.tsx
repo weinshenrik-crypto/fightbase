@@ -7,6 +7,7 @@ import Image from "next/image";
 import Link from "next/link";
 import type { Session } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabaseClient";
+import { applyPendingReminder } from "@/lib/pendingReminder";
 
 import {
   SPORTS,
@@ -1201,6 +1202,21 @@ export default function HomeClient({ events }: { events: FightEvent[] }) {
           username: data?.username ?? null,
           emailNotifications: !!data?.email_notifications,
         });
+        // "Per E-Mail erinnern" auf einer Event-Seite, vor der Anmeldung
+        // geklickt. Landet der Login hier statt auf der Event-Seite (Supabase
+        // weicht auf die Site-URL aus), wird der Wunsch hier eingeloest. Der
+        // Klick war die Zustimmung — keine zweite Nachfrage.
+        const reminded = await applyPendingReminder(userId);
+        if (reminded) {
+          setAccount((a) => (a ? { ...a, emailNotifications: true } : a));
+          setFavoriteStore((prev) =>
+            prev && prev.userId === userId &&
+            !prev.rows.some((r) => r.type === "event" && r.value === reminded)
+              ? { userId, rows: [...prev.rows, { type: "event", value: reminded }] }
+              : prev
+          );
+          return;
+        }
         if (!data || data.notif_prompt_seen) return;
 
         let pending: string | null = null;

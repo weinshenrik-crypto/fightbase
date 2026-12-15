@@ -7,7 +7,7 @@ import { eventMatchesFavorite, type Fav as MatchFav } from "@/lib/favorites";
 
 // Runs once a day (see vercel.json). For each event, two things can trigger
 // an email: the event just got added to the calendar ("new_event"), or it's
-// exactly REMINDER_DAYS away ("reminder") — and only for users who favorited
+// at most REMINDER_DAYS away ("reminder", once per user and event) — and only for users who favorited
 // a matching sport, fighter, promotion, or the event itself, and opted in to
 // email_notifications. sent_notifications guarantees each (user, event,
 // kind) pair only ever emails once, even if the cron runs more than once
@@ -31,6 +31,11 @@ function eventRow(e: FightEvent, label: string) {
     </tr>`;
 }
 
+function inDays(e: FightEvent) {
+  const d = daysUntil(e.date);
+  return d === 1 ? "Tomorrow" : `In ${d} days`;
+}
+
 function buildSubject(newEvents: FightEvent[], reminders: FightEvent[]) {
   if (newEvents.length > 0 && reminders.length === 0) {
     return newEvents.length === 1
@@ -39,7 +44,7 @@ function buildSubject(newEvents: FightEvent[], reminders: FightEvent[]) {
   }
   if (reminders.length > 0 && newEvents.length === 0) {
     return reminders.length === 1
-      ? `Coming up: ${reminders[0].main} in ${REMINDER_DAYS} days`
+      ? `Coming up ${inDays(reminders[0]).toLowerCase()}: ${reminders[0].main}`
       : `${reminders.length} of your favorite events are coming up`;
   }
   return "Updates on your Fightbase favorites";
@@ -48,7 +53,7 @@ function buildSubject(newEvents: FightEvent[], reminders: FightEvent[]) {
 function buildEmailHtml(newEvents: FightEvent[], reminders: FightEvent[]) {
   const rows = [
     ...newEvents.map((e) => eventRow(e, "New")),
-    ...reminders.map((e) => eventRow(e, `In ${REMINDER_DAYS} days`)),
+    ...reminders.map((e) => eventRow(e, inDays(e))),
   ].join("");
 
   return `
@@ -107,9 +112,15 @@ export async function GET(req: Request) {
   // aren't flooded with "new event" emails for the entire seed calendar.
   const newEvents = bootstrap ? [] : unseen;
 
-  const reminderEvents = upcoming.filter(
-    (e) => daysUntil(e.date) === REMINDER_DAYS
-  );
+  // Nicht nur genau drei Tage vorher: Wer sich zwei Tage vorher auf der
+  // Event-Seite eine Erinnerung holt, soll sie trotzdem bekommen. Doppelt
+  // geht nichts raus — sent_notifications haelt (user, event, "reminder")
+  // fest. Was heute erst neu dazugekommen ist, steht schon unter "New".
+  const newIds = new Set(newEvents.map((e) => e.id));
+  const reminderEvents = upcoming.filter((e) => {
+    const d = daysUntil(e.date);
+    return d >= 1 && d <= REMINDER_DAYS && !newIds.has(e.id);
+  });
 
   if (newEvents.length === 0 && reminderEvents.length === 0) {
     return NextResponse.json({ ok: true, bootstrap, newEvents: 0, reminders: 0, notified: 0 });
