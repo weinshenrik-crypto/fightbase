@@ -214,9 +214,16 @@ Kurz: Nachwuchs raus (IBJJF-Kids, WKF Youth League, IJF nur `age=sen`, UWW nur
 Einträge mit Senior-Klasse), und bei IJF/UWW zusätzlich nur die bedeutenden
 Turniertypen, damit der Kalender nicht mit nationalen Opens volläuft.
 
-**Falle bei IJF:** `?age=world_tour` ist *nicht* senior-rein — dort stehen auch
-Cadets, Juniors und die Youth Olympic Games. Richtig ist `?age=sen` plus das
-Wettkampftyp-Icon (`gs`/`gp`/`wc`/`mas`) als Filter für den World Judo Tour.
+**Falle bei IJF:** `AgeGroup=sen` allein reicht nicht — dort stehen auch Opens,
+Kata-Serien und Trainingslager. Erst `rankGroup` (`gs`/`gp`/`wc`/`mas`) macht
+daraus den World Judo Tour.
+
+**Stille Ausfälle.** Im Herbst 2026 bauten IJF und UWW ihre Seiten um. Die IJF-
+Quelle fand danach **ohne Fehlermeldung** null Zeilen, UWW scheiterte mit einem
+Fehler im Bericht — den niemand liest. Beides fiel erst im Dezember auf. Eine
+Quelle, deren Kalender ein ganzes Jahr lang leer ist, meldet deshalb jetzt einen
+Fehler statt "0 neue Events"; die Fehler stehen außerdem auf Stufe `error` in
+den Vercel-Logs (`vercel logs --level error`).
 
 ### Belegte Quellen
 
@@ -226,23 +233,22 @@ Sammel-Kalender. Was sich bewährt hat:
 | Sportart | Quelle | Hinweis |
 |---|---|---|
 | Jiu-Jitsu | `ibjjf.com/api/v1/events/calendar.json` | Kompletter Kalender als JSON. Braucht `X-Requested-With: XMLHttpRequest`, sonst `{"error":"Denied"}`. Beste Quelle im ganzen Projekt. |
-| Judo | `ijf.org/calendar` | Vollständig, Senioren und Nachwuchs gemischt — nur Senior/Elite eintragen. |
+| Judo | `ijf.org/api/v2/Competitions?AgeGroup=sen` | JSON, aus dem `ijf.org/events` sich selbst füllt (`/calendar` leitet seit Dezember 2026 dorthin um und ist JS-gerendert). Nur `rankGroup` `gs`/`gp`/`wc`/`mas`. |
 | Karate | `wkf.net/karate-one` | Premier League, Series A und Youth League, zwei Jahre im Voraus. |
 | Muay Thai, Kickboxen | `onefc.com/sitemap_index.xml` + `ld+json` je Einzelseite | Zweistufig: Die Events-Seite ist JS-gerendert, die Sitemap nicht. Einzige Quelle mit **Anfangszeit** und Zeitzone. Cloudflare drosselt schnelle Serien — deshalb 200 ms Pause und ein Wiederholungsversuch. |
 | Boxen | `matchroomboxing.com/events/` + die Einzelseiten | Nur Matchroom. Die Uebersicht traegt die aktuellen Karten, kommende zuerst; die Einzelseite nennt Datum und Paarung als **Fliesstext**, nicht als Strukturdaten. Austragungsort nur im Ticketlink, und nur bei etwa jeder dritten Karte. |
-| Ringen | `uww.org/events`, nur der `ld+json`-Block | `uww.org/calendar` existiert nicht (404). Die Tabelle auf `/events` wird seit dem Umbau im September 2026 erst im Browser gefüllt — im HTML stehen leere `<tr>`. Lesbar bleibt der Suchmaschinen-Block (`@graph` → `ItemList` → `SportsEvent`), und der führt nur die **nächsten drei** Termine. |
+| Ringen | `POST uwworg-api.uww.org/rpc/v1/event/calendar` mit `{"json":{"year":2027}}` | Der oRPC-Dienst hinter `uww.org/events`, öffentlich und ohne Zugangsdaten. Ein Jahr je Abruf, mit eigenen Feldern für Altersklasse, Turniertyp und Stil. Ohne `User-Agent` antwortet CloudFront mit 403. |
 
-IBJJF, IJF und WKF sind JS-gerendert; ein simpler Fetch liefert bei WKF und IJF
-trotzdem Text, bei IBJJF nur über die JSON-API oben.
+IBJJF, IJF und WKF sind JS-gerendert; ein simpler Fetch liefert bei WKF trotzdem
+Text, bei IBJJF und IJF nur über die JSON-APIs oben.
 
-**Ringen deckt der Import nur noch dünn ab.** Die vollständige Liste liegt hinter
-`athena.uww.org/api/public/competitions…`, und die antwortet ohne Zugangsdaten mit
-401 — daran nicht vorbeibauen. Die drei Termine aus dem `ld+json` sind das, was
-öffentlich lesbar ist; alles Weitere gehört von Hand eingetragen. Die
-Sport-Landingpage erklärt die Lücke offen, genau wie bei Muay Thai. Auch die
-Filter sind dort schwächer als bei den anderen Quellen: Altersklasse und
-Turniertyp kommen nur noch aus dem Turniernamen, weil der Block keine eigenen
-Spalten dafür hat (Begründung im Kopf von `lib/eventSources/uww.ts`).
+**Ringen: `athena.uww.org` bleibt tabu.** Die Wettkampf-API dort antwortet ohne
+Zugangsdaten mit 401 — daran nicht vorbeibauen. Der Kalender-Dienst oben ist ein
+anderer: der, den die öffentliche Seite aus jedem Browser ohne Anmeldung ruft.
+Von September bis Dezember 2026 kamen nur drei Termine aus einem `ld+json`-Block;
+der ist mit dem zweiten Umbau verschwunden. Bewerberstädte (`candidate: true`)
+sind kein Austragungsort — dann bleibt `venue` leer, die Kandidaten stehen in
+der Notiz.
 
 **Muay Thai kommt von ONE, nicht von einem Verband.** Hier stand lange, die
 Sportart lasse sich nicht befüllen. Das war falsch: Geprüft worden war

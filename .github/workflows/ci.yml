@@ -57,11 +57,11 @@ jobs:
       - name: Social-Posts pruefen
         run: npx tsx scripts/check-social-posts.ts
 
-      # Die UWW-Quelle liest den ld+json-Block der Seite, weil deren Tabelle
-      # erst im Browser gefuellt wird. Der Test laeuft gegen eine gestubbte
-      # Seite, braucht also kein Netz.
-      - name: UWW-Quelle pruefen
-        run: npx tsx scripts/check-uww-source.ts
+      # IJF und UWW lesen die JSON-Dienste, aus denen ihre Seiten sich selbst
+      # fuellen. Beide Umbauten im Herbst 2026 fielen erst Wochen spaeter auf.
+      # Prueft Filter und Abgleich-Schluessel, ohne Netz.
+      - name: IJF- und UWW-Quelle pruefen
+        run: npx tsx scripts/check-federation-sources.ts
 
       # Der Wikipedia-Parser fuer Ergebnisse, gegen feste Wikitext-Schnipsel
       # statt gegen Wikipedia — laeuft also ohne Netz. Prueft unter anderem,
