@@ -27,6 +27,7 @@ import { ibjjf } from "./ibjjf";
 import { ijf } from "./ijf";
 import { wkf } from "./wkf";
 import { uww } from "./uww";
+import { glory } from "./glory";
 import { matchroom } from "./matchroom";
 import { one } from "./one";
 
@@ -34,12 +35,12 @@ export * from "./types";
 
 // Reihenfolge = Reihenfolge im Protokoll. IBJJF zuerst, weil es die
 // verlässlichste Quelle ist. Danach die beiden, die viele Einzelseiten holen
-// und damit den Großteil der Laufzeit ausmachen — hinten, damit die vier
-// schnellen Verbandsquellen schon durch sind, wenn das Zeitbudget der Route
-// knapp wird. Matchroom vor ONE, weil es früher abbricht (rund neun Abrufe
+// und damit den Großteil der Laufzeit ausmachen — hinten, damit die
+// schnellen Quellen mit wenigen Abrufen (Verbände, GLORY) schon durch sind,
+// wenn das Zeitbudget der Route knapp wird. Matchroom vor ONE, weil es früher abbricht (rund neun Abrufe
 // gegen dreißig): Reicht die Zeit nicht für beide, fehlt so nur die Quelle
 // mit den wöchentlich wiederkehrenden Karten, nicht die mit den seltenen.
-export const SOURCES: EventSource[] = [ibjjf, ijf, wkf, uww, matchroom, one];
+export const SOURCES: EventSource[] = [ibjjf, ijf, wkf, uww, glory, matchroom, one];
 
 export function sourceById(id: string): EventSource | null {
   return SOURCES.find((s) => s.id === id) ?? null;

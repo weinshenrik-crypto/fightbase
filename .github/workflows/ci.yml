@@ -94,6 +94,11 @@ jobs:
       - name: Matchroom-Quelle pruefen
         run: npx tsx scripts/check-matchroom-source.ts
 
+      # Kickboxen. Anfangszeiten kommen in UTC; geprueft wird der Kalendertag am
+      # Austragungsort, und dass ein Ausfall als Fehler ankommt. Laeuft ohne Netz.
+      - name: GLORY-Quelle pruefen
+        run: npx tsx scripts/check-glory-source.ts
+
       # Der Schreibplan des Imports. Haengt am Vergleich der Anfangszeit:
       # Postgres liefert starts_at in UTC, die Quelle mit Ortsoffset. Ein
       # Textvergleich hielt das fuer eine Verlegung und schrieb dieselben zehn
