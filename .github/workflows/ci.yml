@@ -49,6 +49,12 @@ jobs:
       - name: Social-Karussell pruefen
         run: npx tsx scripts/check-social.ts
 
+      # Seitentitel und Beschreibungen fuer Google (lib/seoMeta.ts): Datum
+      # direkt hinter dem Namen, kein ISO-Datum, Gi und No-Gi unterscheidbar.
+      # Event-Seiten standen auf Position 7-9 bei ~1 % Klickrate.
+      - name: SEO-Metadaten pruefen
+        run: npx tsx scripts/check-seo-meta.ts
+
       - name: Event-Lookup pruefen
         run: npx tsx scripts/check-event-lookup.ts
 

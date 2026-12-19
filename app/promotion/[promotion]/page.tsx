@@ -16,6 +16,7 @@ import {
 import { getEvents } from "@/lib/eventsDb";
 import { PROMOTION_GUIDES } from "@/lib/promotionGuides";
 import { socialMeta } from "@/lib/socialMeta";
+import { promotionDescription, promotionTitle } from "@/lib/seoMeta";
 
 // Muss ein Literal sein — Next.js liest diesen Wert statisch aus und
 // erkennt keine importierten Bezeichner. Entspricht EVENTS_REVALIDATE.
@@ -35,8 +36,11 @@ export async function generateMetadata({
   const events = await getEvents();
   const promotion = promotionBySlug(events, slug);
   if (!promotion || !promotionsWithPage(events).includes(promotion)) return {};
-  const title = `${promotion} Schedule — Upcoming Events | Fightbase`;
-  const description = `Every upcoming ${promotion} event tracked on Fightbase — dates, fight cards and where to watch.`;
+  // Jahreszahl im Titel, naechstes Event in der Beschreibung — lib/seoMeta.ts.
+  // Die Seite wird stuendlich neu gebaut (revalidate), "jetzt" bleibt also aktuell.
+  const now = new Date();
+  const title = promotionTitle(promotion, events, now);
+  const description = promotionDescription(promotion, events, now);
   return {
     title,
     description,

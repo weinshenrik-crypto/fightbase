@@ -17,6 +17,7 @@ import {
 } from "@/lib/events";
 import { getEvents, getEventBySlug } from "@/lib/eventsDb";
 import { socialMeta } from "@/lib/socialMeta";
+import { eventDescription, eventTitle } from "@/lib/seoMeta";
 import EventTime from "@/components/EventTime";
 import { EventCalendarButtons } from "@/components/CalendarButtons";
 import FighterIllustration from "@/components/FighterIllustration";
@@ -50,16 +51,9 @@ export async function generateMetadata(
   const params = await props.params;
   const event = await resolveEvent(params.id);
   if (!event) return {};
-  // Bei einem Turnier ist event.main nur die Kategorie ("No-gi divisions").
-  // Als Seitentitel — in der Tableiste und im Suchergebnis — muss der
-  // Turniername vorne stehen, sonst heissen Dutzende Seiten fast gleich.
-  const { headline, sub } = eventHeadline(event);
-  const title = sub
-    ? `${headline} — ${sub} | Fightbase`
-    : `${headline} | Fightbase`;
-  // "at <Ort>" nur, wenn es einen gibt — sonst stand hier "on 2026-12-11 . ".
-  const where = event.venue ? ` at ${event.venue}` : "";
-  const description = `${event.title} (${event.promotion}) on ${event.date}${where}. ${event.note}`;
+  // Datum direkt hinter dem Namen, lesbare Beschreibung — lib/seoMeta.ts.
+  const title = eventTitle(event);
+  const description = eventDescription(event);
   return {
     title,
     description,
